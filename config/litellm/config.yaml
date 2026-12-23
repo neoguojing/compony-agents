@@ -1,0 +1,59 @@
+model_list:
+  - model_name: qwen-27b
+    litellm_params:
+      model: ollama/qwen3.8:27b
+      api_base: os.environ/OLLAMA_API_BASE
+
+  - model_name: qwen-latest
+    litellm_params:
+      model: ollama/qwen3.8:latest
+      api_base: os.environ/OLLAMA_API_BASE
+
+  - model_name: gemma-12b
+    litellm_params:
+      model: ollama/gemma4:12b-it-q8_0
+      api_base: os.environ/OLLAMA_API_BASE
+
+  - model_name: gemma-31b-cloud
+    litellm_params:
+      model: ollama/gemma4:31b-cloud
+      api_base: os.environ/OLLAMA_API_BASE
+
+  - model_name: qwen-vl-4b
+    litellm_params:
+      model: openai/qwen3-vl-4b
+      api_base: os.environ/VLLM_API_BASE
+      api_key: os.environ/VLLM_API_KEY
+
+  - model_name: embedding-gemma
+    litellm_params:
+      model: ollama/embeddinggemma:latest
+      api_base: os.environ/OLLAMA_API_BASE
+
+  - model_name: embedding-bge
+    litellm_params:
+      model: ollama/bge-m3:latest
+      api_base: os.environ/OLLAMA_API_BASE
+
+  - model_name: openrouter-free
+    litellm_params:
+      model: openrouter/google/gemma-4-31b-it:free
+      api_base: https://openrouter.ai/api/v1
+      api_key: os.environ/OPENROUTER_API_KEY
+
+  - model_name: gemini
+    litellm_params:
+      model: gemini/gemma-4-31b-it
+      api_key: os.environ/GEMINI_API_KEY
+
+  - model_name: groq
+    litellm_params:
+      model: groq/qwen/qwen3.8-27b
+      api_key: os.environ/GROQ_API_KEY
+
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY
+
+litellm_settings:
+  drop_params: true
+  set_verbose: true
