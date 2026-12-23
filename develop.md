@@ -41,7 +41,7 @@ cp .env.example .env
 | `HF_HUB_OFFLINE` / `TRANSFORMERS_OFFLINE` | 可选 | 默认 `1`，沿用本地模型离线运行设置。 |
 | `LITELLM_HTTP_PROXY` / `LITELLM_HTTPS_PROXY` | 可选 | LiteLLM 容器访问外网所用代理。代理运行在宿主机时写 `http://host.docker.internal:<port>`，不能写 `127.0.0.1`。使用独立变量以避免误传主机 shell 中指向 `127.0.0.1` 的代理设置。 |
 | `LITELLM_NO_PROXY` | 可选 | 默认包含 `host.docker.internal`、本地服务名和 RFC1918 子网，确保访问 Ollama/vLLM 时不走外网代理。 |
-| `AGUI_AGENT_DOMAIN` | 可选 | 默认 `customer_support`；必须对应 `agents/domains/<domain>/agent.md`。 |
+| `AGUI_AGENT_DOMAIN` | 可选 | 默认 `customer_support`；必须对应 `agents/domains/<domain>/agent.md`，作为主 Agent 的优先领域提示，不限制其他领域委派。 |
 | `AGUI_API_KEY` | 本地可选，部署建议配置 | 设置后 `/agent` 和 `/agent/capabilities` 需要 `Authorization: Bearer <key>`。该 key 与 LiteLLM key 用途不同。 |
 | `AGUI_ALLOWED_ORIGINS` | 浏览器直连时配置 | 允许访问 Agent API 的网页 origin，多个值以逗号分隔；默认 `http://localhost:3000`。 |
 | `APP_PORT` / `LITELLM_PORT` / `MCP_PORT` | 可选 | 宿主机端口，默认分别为 `8000`、`4000`、`8001`。 |
