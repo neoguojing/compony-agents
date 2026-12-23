@@ -11,7 +11,7 @@ services:
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:-local-dev-master-key-change-this}
       AGUI_AGENT_DOMAIN: ${AGUI_AGENT_DOMAIN:-customer_support}
       AGUI_API_KEY: ${AGUI_API_KEY:-}
-      AGUI_ALLOWED_ORIGINS: ${AGUI_ALLOWED_ORIGINS:-http://localhost:3000}
+      AGUI_ALLOWED_ORIGINS: ${AGUI_ALLOWED_ORIGINS:-http://localhost:3010}
       AGENT_CONFIG_DIR: /app/agents/domains
       AGENT_MEMORY_DIR: /var/lib/compony-agents/memory
     ports:

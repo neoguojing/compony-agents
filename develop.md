@@ -43,8 +43,11 @@ cp .env.example .env
 | `LITELLM_NO_PROXY` | 可选 | 默认包含 `host.docker.internal`、本地服务名和 RFC1918 子网，确保访问 Ollama/vLLM 时不走外网代理。 |
 | `AGUI_AGENT_DOMAIN` | 可选 | 默认 `customer_support`；必须对应 `agents/domains/<domain>/agent.md`，作为主 Agent 的优先领域提示，不限制其他领域委派。 |
 | `AGUI_API_KEY` | 本地可选，部署建议配置 | 设置后 `/agent` 和 `/agent/capabilities` 需要 `Authorization: Bearer <key>`。该 key 与 LiteLLM key 用途不同。 |
-| `AGUI_ALLOWED_ORIGINS` | 浏览器直连时配置 | 允许访问 Agent API 的网页 origin，多个值以逗号分隔；默认 `http://localhost:3000`。 |
-| `APP_PORT` / `LITELLM_PORT` / `MCP_PORT` | 可选 | 宿主机端口，默认分别为 `8000`、`4000`、`8001`。 |
+| `AGUI_ALLOWED_ORIGINS` | 浏览器直连时配置 | 允许访问 Agent API 的网页 origin，多个值以逗号分隔；默认 `http://localhost:3010`。 |
+| `APP_PORT` / `LITELLM_PORT` / `MCP_PORT` / `OPENBOT_PORT` | 可选 | 宿主机端口，默认分别为 `8000`、`4000`、`8001`、`3010`。 |
+| `OPENBOT_IMAGE` | 可选 | 官方 OpenBot 镜像，默认 `ghcr.io/copilotkit/openbot:latest`。生产部署建议固定已验证的镜像版本或 digest。 |
+| `OPENBOT_BOT_MODEL` | 可选 | OpenBot 框架 Bot 使用的 LiteLLM 模型名，默认 `qwen-27b`。 |
+| `CPK_INTELLIGENCE_API_KEY` / `COPILOTKIT_LICENSE_TOKEN` | 可选 | OpenBot Intelligence 或许可证凭据；不要提交到 Git。 |
 | `LITELLM_IMAGE` | 可选 | LiteLLM 基础镜像，默认 `ghcr.io/berriai/litellm:main-latest`。 |
 | `AGENT_CONFIG_DIR` / `AGENT_MEMORY_DIR` | 通常无需设置 | 源码运行的领域配置和 memory 目录；Compose 会将路径设置为容器路径并挂载 memory volume。 |
 | `LOG_LEVEL` | 当前无需设置 | 示例配置中的预留项；当前应用尚未据此设置日志级别。 |
@@ -168,7 +171,31 @@ curl -N http://localhost:8000/agent \
 
 ## 5. OpenBot/AG-UI 接入
 
-**本项目不需要容器化 OpenBot。** Agent API (`app`) 提供 AG-UI 服务端；OpenBot 是可选的独立客户端，可以在宿主机、企业现有环境或单独的部署项目中运行。没有 OpenBot 时，也可以用 `curl`、其他 AG-UI 客户端或已有前端调用 Agent。
+Linux 宿主机可直接运行官方 OpenBot 镜像。仓库提供 [`docker/openbot/Dockerfile`](./docker/openbot/Dockerfile) 包装和 [`compose.openbot.yaml`](./compose.openbot.yaml) 覆盖配置；基础服务仍由 `compose.yaml` 启动。
+
+```bash
+cp .env.example .env
+docker compose -f compose.yaml -f compose.openbot.yaml up --build -d
+docker compose -f compose.yaml -f compose.openbot.yaml ps
+```
+
+打开 `http://localhost:3010`。停止并保留 OpenBot 数据：
+
+```bash
+docker compose -f compose.yaml -f compose.openbot.yaml down
+```
+
+`OPENBOT_PORT` 可修改主机端口，`OPENBOT_IMAGE` 可固定官方镜像版本，`OPENBOT_BOT_MODEL` 设置通过 LiteLLM 使用的模型名。官方 OpenBot 的 Intelligence/许可证配置取决于所选个人或企业部署方式；本 Compose 以单用户、嵌入式 PostgreSQL 模式启动，并支持通过 `CPK_INTELLIGENCE_API_KEY` 或 `COPILOTKIT_LICENSE_TOKEN` 注入凭据。
+
+在 OpenBot `/bots` 页面将现有 Agent 注册为远程 AG-UI Bot：
+
+| 字段 | Compose 网络内值 |
+| --- | --- |
+| AG-UI endpoint | `http://app:8000/agent` |
+| Authorization header | 配置 `AGUI_API_KEY` 时填写 `Bearer <AGUI_API_KEY>` |
+| Allowed private hosts | 默认由 `AGENT_ENDPOINT_ALLOWED_HOSTS=app` 允许 |
+
+OpenBot 未启用时，仍可用 `curl`、其他 AG-UI 客户端或已有前端调用 Agent。
 
 在 OpenBot 的设置界面或发行版对应的配置文件中设置 Agent URL：
 
@@ -178,9 +205,7 @@ curl -N http://localhost:8000/agent \
 | 同一 Docker Compose network 的另一个服务 | `http://app:8000/agent` |
 | 其他主机、集群或浏览器 | 配置该环境可访问的 Agent API URL，例如 `https://agents.example.com/agent` |
 
-这是客户端连接配置，不会由本项目 Compose 自动设置。跨域浏览器访问时，将 OpenBot UI 的网页 origin 加入 `AGUI_ALLOWED_ORIGINS` 并重启 `app`。若配置了 `AGUI_API_KEY`，OpenBot 客户端必须对 `/agent` 和 `/agent/capabilities` 发送同一个 Bearer token。
-
-是否将 OpenBot 自身容器化取决于企业的 OpenBot 发行版和部署规范；应在 OpenBot 上游/发行仓库维护它的镜像、启动命令与配置。本仓库没有 OpenBot 源码或稳定镜像契约，因此不包含 OpenBot Dockerfile、镜像变量或 Compose service。
+这是客户端连接配置。跨域浏览器访问时，将 OpenBot UI 的网页 origin 加入 `AGUI_ALLOWED_ORIGINS` 并重启 `app`。若配置了 `AGUI_API_KEY`，OpenBot 客户端必须对 `/agent` 和 `/agent/capabilities` 发送同一个 Bearer token。
 
 ## 6. 项目开发与持续集成
 
@@ -191,13 +216,13 @@ curl -N http://localhost:8000/agent \
 3. 业务工具通过主 Agent 构造函数显式注入；外部 MCP server 在 `agents/mcp/servers.toml` 配置。MCP 是可选工具协议，不是主 Agent runtime。
 4. 在 `tests/` 添加不依赖真实模型/MCP server 的测试。
 5. 本地运行 `make check`；若改了依赖，运行 `uv lock` 并提交更新后的 `uv.lock`。
-6. 如改了 Docker/Compose，运行 `docker compose config --quiet` 和 `docker compose build app mcp litellm`。
+6. 如改了 Docker/Compose，运行 `docker compose config --quiet` 和 `docker compose build app mcp litellm`；涉及 OpenBot 时再运行 `docker compose -f compose.yaml -f compose.openbot.yaml build openbot`。
 7. 提交 Pull Request；GitHub Actions 会执行锁文件同步、Ruff、pytest 和 Python package build。
 
 CI 使用 `uv sync --locked`，如果 `pyproject.toml` 与 `uv.lock` 不一致，流水线会失败。不要在 CI 中使用未锁定的依赖更新来掩盖锁文件缺失。
 
 ## 7. 当前本地验证记录
 
-本项目镜像已在本地成功构建：`app`、`mcp`、`litellm`。默认 Compose 栈启动后，三项服务均通过健康检查；App health/agent-list、AG-UI capabilities、CORS preflight 和 MCP `initialize` / `tools/list` 请求均已验证。
+本项目镜像已在本地成功构建：`app`、`mcp`、`litellm`、`compony-openbot:local`。合并后的 Compose 配置已通过 `docker compose config --quiet` 校验；App health/agent-list、AG-UI capabilities、CORS preflight 和 MCP `initialize` / `tools/list` 请求已验证。
 
 该 smoke test 不会消耗模型 API，也不能证明 Ollama/vLLM 可达或云端 key 有效；真实模型调用需按第 2 节配置模型服务/凭据并按第 4 节发送 AG-UI 请求。

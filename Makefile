@@ -1,4 +1,4 @@
-.PHONY: help uv-check venv install install-agentcore shell lint format test check build docker-build docker-build-app docker-build-mcp docker-build-litellm clean clean-venv run run-mcp up down logs
+.PHONY: help uv-check venv install shell lint format test check build docker-build docker-build-app docker-build-mcp docker-build-litellm docker-build-openbot openbot-up openbot-down clean clean-venv run run-mcp up down logs
 
 UV ?= uv
 PYTHON ?= python3
@@ -6,7 +6,6 @@ PYTHON ?= python3
 help:
 	@printf "%s\n" "install           Install project and development dependencies" \
 		"venv              Create/update the .venv development environment" \
-		"install-agentcore Install with the optional AWS AgentCore SDK" \
 		"shell             Open a shell inside .venv" \
 		"lint              Run Ruff checks" \
 		"format            Format Python files with Ruff" \
@@ -17,6 +16,9 @@ help:
 		"docker-build-app  Build the application image" \
 		"docker-build-mcp  Build the MCP server image" \
 		"docker-build-litellm Build the LiteLLM image" \
+		"docker-build-openbot Build the official OpenBot Docker wrapper" \
+		"openbot-up        Start App, LiteLLM and the OpenBot Docker UI" \
+		"openbot-down      Stop the OpenBot Docker Compose stack" \
 		"run               Start the local API server" \
 		"run-mcp           Start the local MCP server" \
 		"up / down         Start / stop Docker Compose services" \
@@ -31,9 +33,6 @@ venv: uv-check
 	$(UV) sync --locked --extra dev --python "$(PYTHON)"
 
 install: venv
-
-install-agentcore: uv-check
-	$(UV) sync --locked --extra dev --extra agentcore --python "$(PYTHON)"
 
 shell: venv
 	$(UV) run --locked --extra dev -- $(SHELL)
@@ -68,6 +67,15 @@ docker-build-mcp:
 
 docker-build-litellm:
 	docker compose build litellm
+
+docker-build-openbot:
+	docker compose -f compose.yaml -f compose.openbot.yaml build openbot
+
+openbot-up:
+	docker compose -f compose.yaml -f compose.openbot.yaml up --build -d
+
+openbot-down:
+	docker compose -f compose.yaml -f compose.openbot.yaml down
 
 run: venv
 	$(UV) run --locked --extra dev uvicorn compony_agents.api:app --host 0.0.0.0 --port 8000 --reload

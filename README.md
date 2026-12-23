@@ -34,7 +34,8 @@ make run
 ├── docker/
 │   ├── app/Dockerfile           # FastAPI / Agent 应用镜像
 │   ├── mcp/Dockerfile           # 独立 MCP server 镜像
-│   └── litellm/Dockerfile       # 基于官方镜像封装 LiteLLM 配置
+│   ├── litellm/Dockerfile       # 基于官方镜像封装 LiteLLM 配置
+│   └── openbot/Dockerfile       # 基于官方 OpenBot 镜像的 Linux 部署包装
 ├── src/compony_agents/
 │   ├── agents/                  # Agent 配置发现、DeepAgents runtime、MCP client、主 Agent 组装
 │   ├── domains/<domain>/        # 需要时创建：领域 Python 业务逻辑与工具实现
@@ -44,6 +45,7 @@ make run
 │   └── settings.py              # 环境变量与服务配置
 ├── tests/                       # 与 src/、agents/ 结构对应的自动化测试
 ├── compose.yaml                 # 本地多服务编排
+├── compose.openbot.yaml         # OpenBot Docker UI 覆盖配置
 ├── LICENSE                      # 项目许可证
 ├── Makefile                     # 开发、检查、构建和容器命令
 └── pyproject.toml               # Python 依赖、打包和工具配置
@@ -149,11 +151,25 @@ docker compose build mcp
 docker compose build litellm
 ```
 
-OpenBot 如需容器化，应由 OpenBot 自己的发行仓库或部署项目负责镜像、启动命令和配置。本项目只提供 AG-UI Agent endpoint，不假定 OpenBot 的发行版、镜像或启动方式。
+也可使用仓库提供的 Docker Compose override 启动官方 OpenBot UI：`docker compose -f compose.yaml -f compose.openbot.yaml up --build -d`，访问 `http://localhost:3010`。
+
+## OpenBot Docker 部署
+
+Linux 宿主机可通过官方 OpenBot 镜像启动浏览器 UI，不需要在宿主机安装桌面客户端：
+
+```bash
+cp .env.example .env
+docker compose -f compose.yaml -f compose.openbot.yaml up --build -d
+docker compose -f compose.yaml -f compose.openbot.yaml ps
+```
+
+打开 `http://localhost:3010`。默认 Agent 地址 `http://app:8000/agent` 已作为 Compose 网络内端点预留；在 OpenBot `/bots` 页面创建或编辑 Bot 时，将 AG-UI endpoint 指向该地址。若启用 `AGUI_API_KEY`，同步填写 Bearer token。
+
+完整启动、许可证、模型和网络配置见 [develop.md](./develop.md) 的 OpenBot Docker 部署章节。
 
 ## 常用命令
 
-运行 `make help` 查看安装、格式检查、测试、构建和容器命令。首次安装使用 `make install`；`make check` 运行 Ruff 和 pytest；`make build` 构建 Python wheel 和 sdist；`make docker-build` 构建 app、MCP 和 LiteLLM 镜像。也可分别运行 `make docker-build-app`、`make docker-build-mcp`、`make docker-build-litellm`。
+运行 `make help` 查看安装、格式检查、测试、构建和容器命令。首次安装使用 `make install`；`make check` 运行 Ruff 和 pytest；`make build` 构建 Python wheel 和 sdist；`make docker-build` 构建 app、MCP 和 LiteLLM 镜像。也可分别运行 `make docker-build-app`、`make docker-build-mcp`、`make docker-build-litellm` 或 `make docker-build-openbot`。
 
 ## 配置
 
@@ -170,7 +186,10 @@ OpenBot 如需容器化，应由 OpenBot 自己的发行仓库或部署项目负
 | `LITELLM_HTTP_PROXY` / `LITELLM_HTTPS_PROXY` | 可选 LiteLLM 容器外网代理地址 |
 | `AGUI_AGENT_DOMAIN` | AG-UI endpoint 使用的默认业务领域 |
 | `AGUI_API_KEY` | 可选 AG-UI Bearer token；部署环境建议设置 |
-| `AGUI_ALLOWED_ORIGINS` | 允许直连 Agent API 的浏览器 origin，多个值用逗号分隔 |
+| `AGUI_ALLOWED_ORIGINS` | 允许直连 Agent API 的浏览器 origin，多个值用逗号分隔；OpenBot 默认使用 `http://localhost:3010` |
 | `MCP_PORT` | 本地 MCP Streamable HTTP 服务端口，默认 `8001` |
+| `OPENBOT_PORT` / `OPENBOT_IMAGE` | OpenBot 主机端口和官方镜像，默认分别为 `3010` 和 `ghcr.io/copilotkit/openbot:latest` |
+| `OPENBOT_BOT_MODEL` | OpenBot 通过 LiteLLM 使用的模型名，默认 `qwen-27b` |
+| `CPK_INTELLIGENCE_API_KEY` / `COPILOTKIT_LICENSE_TOKEN` | 可选 OpenBot Intelligence 或许可证凭据，不应提交到 Git |
 
 不要提交 `.env`、Agent memory 内容、生产 MCP 凭据或模型密钥。
