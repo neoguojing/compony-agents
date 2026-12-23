@@ -23,7 +23,6 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-agentcore = ["bedrock-agentcore>=1.30.0"]
 dev = [
     "build>=1.6.1",
     "pytest>=9.2.0",
