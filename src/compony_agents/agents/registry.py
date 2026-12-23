@@ -7,8 +7,17 @@ class AgentDefinition:
     domain: str
     directory: Path
     instructions: str
+    description: str
     subagents: tuple[str, ...]
     skills: tuple[str, ...]
+
+
+def _description_from_instructions(instructions: str, domain: str) -> str:
+    for line in instructions.splitlines():
+        description = line.strip()
+        if description and not description.startswith("#"):
+            return description
+    return f"Specialist for {domain.replace('_', ' ')} tasks."
 
 
 def discover_agents(root: Path) -> list[AgentDefinition]:
@@ -21,6 +30,7 @@ def discover_agents(root: Path) -> list[AgentDefinition]:
     agents = []
     for instruction_file in sorted(root.glob("*/agent.md")):
         directory = instruction_file.parent
+        instructions = instruction_file.read_text(encoding="utf-8")
         subagents = tuple(
             sorted(path.parent.name for path in directory.glob("subagents/*/agent.md"))
         )
@@ -29,7 +39,8 @@ def discover_agents(root: Path) -> list[AgentDefinition]:
             AgentDefinition(
                 domain=directory.name,
                 directory=directory,
-                instructions=instruction_file.read_text(encoding="utf-8"),
+                instructions=instructions,
+                description=_description_from_instructions(instructions, directory.name),
                 subagents=subagents,
                 skills=skills,
             )

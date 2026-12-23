@@ -87,11 +87,22 @@ agent = create_domain_agent("customer_support", tools=CUSTOMER_SUPPORT_TOOLS)
 
 上例中的 `tools.py` 是添加领域工具时在 `src/compony_agents/domains/customer_support/` 下创建的模块；注册表不会自动导入它。添加新领域时，先建立该领域配置目录，再按需要建立同名 Python 包；MCP tools 则通过 `load_mcp_tools("agents/mcp/servers.toml")` 加载后按相同方式显式传入。
 
+通过主 Agent 调度多个领域时，工具需按领域映射传入，避免跨领域暴露：
+
+```python
+from compony_agents.agents.main_agent import create_main_graph
+from compony_agents.domains.customer_support.tools import CUSTOMER_SUPPORT_TOOLS
+
+graph = create_main_graph(
+    domain_tools={"customer_support": CUSTOMER_SUPPORT_TOOLS},
+)
+```
+
 ## 主 Agent、MCP 与 AG-UI
 
 MCP 与 Agent **职责独立、可组合**：Agent 是做推理和工具选择的运行时；MCP 是工具/资源的通信协议。Agent 不依赖 MCP 也能运行，配置了 MCP client 后可以把 MCP server 暴露的 tools 注入 Agent。此仓库的 `mcp` Compose 服务是一个独立 MCP server，反过来把本项目的 Agent 能力提供给其他 MCP client；它不是主 Agent 运行图。外部 MCP tool 的连接配置在 `agents/mcp/servers.toml`。
 
-主 Agent 的组装入口在 `src/compony_agents/agents/main_agent.py`：以 DeepAgents 为主运行时，按领域加载 `agent.md`、子 Agent、技能和 memory，并显式注入业务工具/MCP tools。AG-UI 适配层将该 LangGraph graph 包装为兼容 OpenBot 等客户端的流式 Agent endpoint。当前默认领域由 `AGUI_AGENT_DOMAIN` 选择。
+主 Agent 的组装入口在 `src/compony_agents/agents/main_agent.py`：它是通用监督 Agent，负责理解目标、规划委派、汇总领域结果；运行时扫描 `agents/domains/*/agent.md`，把每个领域编译为 DeepAgents `CompiledSubAgent` 并注册给主 Agent。领域 Agent 保持独立提示词、子 Agent、技能、记忆和专属工具，不把领域工具暴露给主 Agent 或其他领域。新增/修改领域配置后重启服务即可重新发现。AG-UI 适配层将主 Agent 包装为兼容 OpenBot 等客户端的流式 endpoint。`AGUI_AGENT_DOMAIN` 仅作为相关请求的优先领域提示，不限制其他领域的委派。
 
 ```text
 OpenBot (AG-UI client)
@@ -111,7 +122,7 @@ AG-UI endpoint 使用 `ag-ui-langgraph` 的 LangGraph/FastAPI 适配器，负责
 
 ### Agent 运行时
 
-依赖中包含 LangGraph、DeepAgents、LangChain OpenAI 适配器和 MCP 适配器。`create_domain_agent()` 从领域目录读取 `agent.md`、子 Agent 和技能，并返回 DeepAgents agent；`invoke_domain_agent()` 会加载本地技能文件和可选的 memory `AGENTS.md`。MCP server 定义可通过 `load_mcp_tools()` 加载后传给 Agent。模型可通过 `OPENAI_BASE_URL` 指向 LiteLLM。示例：
+依赖中包含 LangGraph、DeepAgents、LangChain OpenAI 适配器和 MCP 适配器。`create_main_graph()` 构造通用监督 Agent，按领域动态发现并委派给隔离的领域子图；`create_domain_agent()` 仍可用于直接创建单个领域 Agent。`invoke_domain_agent()` 会加载本地技能文件和可选的 memory `AGENTS.md`。通过 `create_main_graph(..., domain_tools={...})` 显式按领域注入工具；传给 `tools=` 的工具只供主 Agent 使用。MCP server 定义可通过 `load_mcp_tools()` 加载后按相同规则传入。DeepAgents 的 `AsyncSubAgent` 面向远端 Agent Protocol 服务及后台任务；当前模板采用本地编译子图，以保留领域 Agent 的完整运行时配置。模型可通过 `OPENAI_BASE_URL` 指向 LiteLLM。示例：
 
 ```python
 from compony_agents.agents.mcp import load_mcp_tools
