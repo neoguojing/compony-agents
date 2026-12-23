@@ -3,6 +3,8 @@ services:
     build:
       context: .
       dockerfile: docker/app/Dockerfile
+      args:
+        PYTHON_BASE_IMAGE: ${PYTHON_BASE_IMAGE:-public.ecr.aws/docker/library/python:3.12-slim}
     image: compony-agents:local
     environment:
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
@@ -31,6 +33,8 @@ services:
     build:
       context: .
       dockerfile: docker/mcp/Dockerfile
+      args:
+        PYTHON_BASE_IMAGE: ${PYTHON_BASE_IMAGE:-public.ecr.aws/docker/library/python:3.12-slim}
     image: compony-agents-mcp:local
     environment:
       OPENAI_MODEL: ${OPENAI_MODEL:-qwen-27b}

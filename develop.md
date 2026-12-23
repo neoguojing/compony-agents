@@ -45,6 +45,7 @@ cp .env.example .env
 | `AGUI_API_KEY` | 本地可选，部署建议配置 | 设置后 `/agent` 和 `/agent/capabilities` 需要 `Authorization: Bearer <key>`。该 key 与 LiteLLM key 用途不同。 |
 | `AGUI_ALLOWED_ORIGINS` | 浏览器直连时配置 | 允许访问 Agent API 的网页 origin，多个值以逗号分隔；默认 `http://localhost:3010`。 |
 | `APP_PORT` / `LITELLM_PORT` / `MCP_PORT` / `OPENBOT_PORT` | 可选 | 宿主机端口，默认分别为 `8000`、`4000`、`8001`、`3010`。 |
+| `PYTHON_BASE_IMAGE` | 可选 | `app` 和 `mcp` 的 Python 基础镜像；默认用 AWS Public ECR 的 Docker Official Python 镜像，避免某些 Linux 主机访问 Docker Hub IPv6 超时。可按环境替换为可达的内部镜像。 |
 | `OPENBOT_IMAGE` | 可选 | 官方 OpenBot 镜像，默认 `ghcr.io/copilotkit/openbot:latest`。生产部署建议固定已验证的镜像版本或 digest。 |
 | `OPENBOT_BOT_MODEL` | 可选 | OpenBot 框架 Bot 使用的 LiteLLM 模型名，默认 `qwen-27b`。 |
 | `CPK_INTELLIGENCE_API_KEY` / `COPILOTKIT_LICENSE_TOKEN` | 可选 | OpenBot Intelligence 或许可证凭据；不要提交到 Git。 |
