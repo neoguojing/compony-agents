@@ -214,6 +214,18 @@ tempCodeRunnerFile.py
 # PyPI configuration file
 .pypirc
 
+# Local environment and persistent agent data
+.env.*
+!.env.example
+agents/memory/**/*
+!agents/memory/**/.gitkeep
+!agents/memory/README.md
+
+# Build / tooling
+.uv/
+.python-version.local
+*.sqlite3
+
 # Marimo
 marimo/_static/
 marimo/_lsp/

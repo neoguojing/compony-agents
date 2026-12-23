@@ -1,0 +1,94 @@
+services:
+  app:
+    build:
+      context: .
+      dockerfile: docker/app/Dockerfile
+    image: compony-agents:local
+    environment:
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_MODEL: ${OPENAI_MODEL:-qwen-27b}
+      OPENAI_BASE_URL: ${LITELLM_BASE_URL:-http://litellm:4000/v1}
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:-local-dev-master-key-change-this}
+      AGUI_AGENT_DOMAIN: ${AGUI_AGENT_DOMAIN:-customer_support}
+      AGUI_API_KEY: ${AGUI_API_KEY:-}
+      AGUI_ALLOWED_ORIGINS: ${AGUI_ALLOWED_ORIGINS:-http://localhost:3000}
+      AGENT_CONFIG_DIR: /app/agents/domains
+      AGENT_MEMORY_DIR: /var/lib/compony-agents/memory
+    ports:
+      - "${APP_PORT:-8000}:8000"
+    volumes:
+      - agent-memory:/var/lib/compony-agents/memory
+    depends_on:
+      litellm:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/healthz')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  mcp:
+    build:
+      context: .
+      dockerfile: docker/mcp/Dockerfile
+    image: compony-agents-mcp:local
+    environment:
+      OPENAI_MODEL: ${OPENAI_MODEL:-qwen-27b}
+      OPENAI_BASE_URL: ${LITELLM_BASE_URL:-http://litellm:4000/v1}
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:-local-dev-master-key-change-this}
+      AGENT_CONFIG_DIR: /app/agents/domains
+      AGENT_MEMORY_DIR: /var/lib/compony-agents/memory
+      MCP_HOST: 0.0.0.0
+      MCP_PORT: 8001
+    ports:
+      - "${MCP_PORT:-8001}:8001"
+    volumes:
+      - agent-memory:/var/lib/compony-agents/memory
+    depends_on:
+      litellm:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('localhost', 8001), timeout=2).close()"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  litellm:
+    build:
+      context: .
+      dockerfile: docker/litellm/Dockerfile
+      args:
+        LITELLM_BASE_IMAGE: ${LITELLM_IMAGE:-ghcr.io/berriai/litellm:main-latest}
+    image: compony-agents-litellm:local
+    environment:
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      VLLM_API_KEY: ${VLLM_API_KEY:-EMPTY}
+      OLLAMA_API_BASE: ${OLLAMA_API_BASE:-http://host.docker.internal:11434}
+      VLLM_API_BASE: ${VLLM_API_BASE:-http://host.docker.internal:8100/v1}
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:-local-dev-master-key-change-this}
+      HF_HUB_OFFLINE: ${HF_HUB_OFFLINE:-1}
+      TRANSFORMERS_OFFLINE: ${TRANSFORMERS_OFFLINE:-1}
+      HTTP_PROXY: ${LITELLM_HTTP_PROXY:-}
+      HTTPS_PROXY: ${LITELLM_HTTPS_PROXY:-}
+      NO_PROXY: ${LITELLM_NO_PROXY:-localhost,127.0.0.1,::1,host.docker.internal,litellm,ollama,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}
+      http_proxy: ${LITELLM_HTTP_PROXY:-}
+      https_proxy: ${LITELLM_HTTPS_PROXY:-}
+      no_proxy: ${LITELLM_NO_PROXY:-localhost,127.0.0.1,::1,host.docker.internal,litellm,ollama,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}
+    volumes:
+      - ./config/litellm/config.yaml:/app/config.yaml:ro
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "${LITELLM_PORT:-4000}:4000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:4000/health/liveliness')"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+
+volumes:
+  agent-memory:
