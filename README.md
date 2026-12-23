@@ -1,6 +1,6 @@
 # compony-agents
 
-面向企业多领域 Agent 的 Python 项目模板，使用 LangGraph / DeepAgents 作为 Agent 运行时基础，并预留 MCP、工具、技能、AgentCore 和本地 Agent 配置扩展点。
+面向企业多领域 Agent 的 Python 项目模板，使用 LangGraph / DeepAgents 作为 Agent 运行时基础，并预留 MCP、工具、技能和本地 Agent 配置扩展点。
 
 ## 快速开始
 
@@ -41,7 +41,6 @@ make run
 │   ├── agui.py                  # AG-UI 协议适配与认证
 │   ├── api.py                   # FastAPI 接口
 │   ├── mcp_server.py            # 对外 MCP tools：list_agents / invoke_agent
-│   ├── agentcore_app.py         # AWS Bedrock AgentCore Runtime 入口
 │   └── settings.py              # 环境变量与服务配置
 ├── tests/                       # 与 src/、agents/ 结构对应的自动化测试
 ├── compose.yaml                 # 本地多服务编排
@@ -131,8 +130,6 @@ from compony_agents.agents.runtime import invoke_domain_agent
 tools = await load_mcp_tools("agents/mcp/servers.toml")
 result = invoke_domain_agent("customer_support", "你好", tools=tools)
 ```
-
-AgentCore Python SDK 作为 `agentcore` 可选依赖提供，避免本地开发和非 AWS 部署被 AWS SDK 强制绑定。AgentCore Runtime 入口位于 `src/compony_agents/agentcore_app.py`；安装运行时依赖使用 `uv sync --extra agentcore`。
 
 ## 容器部署
 
