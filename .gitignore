@@ -217,14 +217,14 @@ tempCodeRunnerFile.py
 # Local environment and persistent agent data
 .env.*
 !.env.example
-agents/memory/**/*
-!agents/memory/**/.gitkeep
-!agents/memory/README.md
+.agent-memory/
 
 # Build / tooling
 .uv/
 .python-version.local
 *.sqlite3
+*.sqlite3-*
+data/
 
 # Marimo
 marimo/_static/

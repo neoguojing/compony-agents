@@ -9,4 +9,6 @@
 # [servers.internal.env]
 # API_TOKEN = "${INTERNAL_MCP_API_TOKEN}"
 
-[servers]
+[servers.resume]
+transport = "streamable_http"
+url = "${RESUME_MCP_URL}"

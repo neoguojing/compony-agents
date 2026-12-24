@@ -90,11 +90,24 @@ def create_domain_subagents(
     *,
     config_dir: Path | None = None,
     tools_by_domain: Mapping[str, Sequence[BaseTool | Callable | dict[str, Any]]] | None = None,
+    enabled_domains: Sequence[str] | None = None,
 ) -> list[CompiledSubAgent]:
     """Build isolated, dynamically discovered domain agents for a supervisor."""
     settings = get_settings()
     root = config_dir or settings.agent_config_dir
     definitions = discover_agents(root)
+    configured_domains = {definition.domain for definition in definitions}
+    if enabled_domains is not None:
+        selected_domains = set(enabled_domains)
+        missing_domains = selected_domains - configured_domains
+        if missing_domains:
+            raise LookupError(
+                f"No agent configuration found for enabled domain(s): "
+                f"{', '.join(sorted(missing_domains))}"
+            )
+        definitions = [
+            definition for definition in definitions if definition.domain in selected_domains
+        ]
     available_domains = {definition.domain for definition in definitions}
     unknown_domains = set(tools_by_domain or {}) - available_domains
     if unknown_domains:

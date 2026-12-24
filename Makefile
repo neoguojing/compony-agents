@@ -1,4 +1,4 @@
-.PHONY: help uv-check venv install install-agentcore shell lint format test check build docker-build docker-build-app docker-build-mcp docker-build-litellm clean clean-venv run run-mcp up down logs
+.PHONY: help uv-check venv install shell lint format test check build docker-build docker-build-app docker-build-resume-mcp docker-build-litellm clean clean-venv run run-resume-mcp run-worker up down logs
 
 UV ?= uv
 PYTHON ?= python3
@@ -6,19 +6,19 @@ PYTHON ?= python3
 help:
 	@printf "%s\n" "install           Install project and development dependencies" \
 		"venv              Create/update the .venv development environment" \
-		"install-agentcore Install with the optional AWS AgentCore SDK" \
 		"shell             Open a shell inside .venv" \
 		"lint              Run Ruff checks" \
 		"format            Format Python files with Ruff" \
 		"test              Run pytest" \
 		"check             Run lint and tests" \
 		"build             Build wheel and source distribution" \
-		"docker-build      Build app, MCP, and LiteLLM images" \
+		"docker-build      Build app, resume MCP, and LiteLLM images" \
 		"docker-build-app  Build the application image" \
-		"docker-build-mcp  Build the MCP server image" \
+		"docker-build-resume-mcp Build the private resume MCP image" \
 		"docker-build-litellm Build the LiteLLM image" \
 		"run               Start the local API server" \
-		"run-mcp           Start the local MCP server" \
+		"run-resume-mcp    Start the private resume MCP service" \
+		"run-worker        Start the durable PostgreSQL task worker" \
 		"up / down         Start / stop Docker Compose services" \
 		"logs              Follow Docker Compose logs" \
 		"clean             Remove build and test artifacts" \
@@ -31,9 +31,6 @@ venv: uv-check
 	$(UV) sync --locked --extra dev --python "$(PYTHON)"
 
 install: venv
-
-install-agentcore: uv-check
-	$(UV) sync --locked --extra dev --extra agentcore --python "$(PYTHON)"
 
 shell: venv
 	$(UV) run --locked --extra dev -- $(SHELL)
@@ -58,13 +55,13 @@ build: venv
 	$(UV) run --locked --extra dev python -m build
 
 docker-build:
-	docker compose build app mcp litellm
+	docker compose build app resume-mcp litellm
 
 docker-build-app:
 	docker compose build app
 
-docker-build-mcp:
-	docker compose build mcp
+docker-build-resume-mcp:
+	docker compose build resume-mcp
 
 docker-build-litellm:
 	docker compose build litellm
@@ -72,8 +69,11 @@ docker-build-litellm:
 run: venv
 	$(UV) run --locked --extra dev uvicorn compony_agents.api:app --host 0.0.0.0 --port 8000 --reload
 
-run-mcp: venv
-	$(UV) run --locked --extra dev python -m compony_agents.mcp_server
+run-resume-mcp: venv
+	$(UV) run --locked --extra dev python -m compony_agents.mcp_servers.resumes.server
+
+run-worker: venv
+	$(UV) run --locked --extra dev python -m compony_agents.workers.async_tasks
 
 up:
 	docker compose up --build

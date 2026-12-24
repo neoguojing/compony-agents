@@ -18,8 +18,13 @@ dependencies = [
     "langchain-openai>=1.8.11",
     "langgraph>=1.3.6",
     "mcp>=1.30.0",
+    "pymupdf>=1.26.0,<2.0.0",
+    "pypdf>=6.0.0",
     "pydantic-settings>=2.16.4",
     "uvicorn[standard]>=0.58.0",
+    "psycopg[binary]>=3.2,<4",
+    "langgraph-checkpoint-postgres>=2.0,<4",
+    "psycopg-pool>=3.2,<4",
 ]
 
 [project.optional-dependencies]
@@ -32,6 +37,9 @@ dev = [
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/compony_agents"]
+
+[tool.hatch.build.targets.sdist]
+artifacts = ["src/compony_agents/config/**"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

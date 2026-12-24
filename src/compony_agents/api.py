@@ -1,11 +1,28 @@
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from compony_agents.agents.registry import discover_agents
 from compony_agents.agui import register_agui_endpoint
+from compony_agents.platform.persistence import get_postgres_resources
+from compony_agents.platform.registry import discover_modules
 from compony_agents.settings import get_settings
 
-app = FastAPI(title="Compony Agents", version="0.1.0")
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    database_url = get_settings().database_url
+    if not database_url:
+        yield
+        return
+    resources = get_postgres_resources(database_url)
+    resources.setup()
+    yield
+
+
+app = FastAPI(title="Compony Agents", version="0.1.0", lifespan=lifespan)
 settings = get_settings()
 app.add_middleware(
     CORSMiddleware,
@@ -25,7 +42,17 @@ def healthz() -> dict[str, str]:
 
 @app.get("/agents", tags=["agents"])
 def list_agents() -> dict[str, list[dict[str, str | list[str]]]]:
-    agents = discover_agents(get_settings().agent_config_dir)
+    settings = get_settings()
+    enabled_domains = {
+        module.agent_domain
+        for module in discover_modules(settings.module_config_dir, settings.enabled_modules)
+        if module.agent_domain
+    }
+    agents = [
+        agent
+        for agent in discover_agents(settings.agent_config_dir)
+        if agent.domain in enabled_domains
+    ]
     return {
         "agents": [
             {
@@ -34,5 +61,24 @@ def list_agents() -> dict[str, list[dict[str, str | list[str]]]]:
                 "skills": list(agent.skills),
             }
             for agent in agents
+        ]
+    }
+
+
+@app.get("/modules", tags=["modules"])
+def list_modules() -> dict[str, list[dict[str, object]]]:
+    settings = get_settings()
+    modules = discover_modules(settings.module_config_dir, settings.enabled_modules)
+    return {
+        "modules": [
+            {
+                "id": module.id,
+                "version": module.version,
+                "description": module.description,
+                "agent_domain": module.agent_domain,
+                "mcp_tools": module.mcp_tools,
+                "workflows": list(module.workflows),
+            }
+            for module in modules
         ]
     }
