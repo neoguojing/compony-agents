@@ -4,20 +4,23 @@
 
 ## 快速开始
 
-需要 Python 3.11+ 和 [uv](https://docs.astral.sh/uv/)。`make venv` 会在项目根目录创建并同步 `.venv`；`make test`、`make check`、`make run` 等目标会自动确保开发环境和依赖已就绪。
-
-完整的本地开发、环境变量、Docker 启动、AG-UI 接入和 CI 流程见 [develop.md](./develop.md)。
-模块边界、文件/类调用关系、同步与异步流程及部署拓扑见 [架构文档](./docs/architecture.md)。
+需要 Python 3.11+ 和 [uv](https://docs.astral.sh/uv/)；使用随项目提供的 LiteLLM 时还需要 Docker Engine 和 Compose v2。下面是**本机运行 API**的最短路径：应用依赖 LiteLLM，但不要求本机 PostgreSQL；`.env.example` 中 `DATABASE_URL` 留空时，Agent state 使用进程内存储，重启后不会保留。首次启动前，默认模型 `qwen-27b` 需要宿主机 Ollama 正在运行并已下载 `qwen3.8:27b`；也可改用已配置的云端模型。
 
 ```bash
 cp .env.example .env
 make install
-make test
 docker compose up -d --build litellm
 make run
 ```
 
-服务启动后访问 `http://localhost:8000/healthz` 和 `http://localhost:8000/agents`。默认模型别名 `qwen-27b` 经 LiteLLM 连接宿主机 Ollama；在 `.env` 中按需配置 Ollama/vLLM 地址或云端 provider key。
+另开终端检查 API 和可用领域：
+
+```bash
+curl -fsS http://localhost:8000/healthz
+curl -fsS http://localhost:8000/agents
+```
+
+健康检查不调用模型；要验证真实推理，可按 [develop.md](./develop.md) 的 AG-UI 请求示例操作。需要全栈容器、后台任务和简历解析时，使用该文档中的 Compose 启动流程。首次开发和运行方式见 [本地开发指南](./develop.md)；模块边界、调用关系、流程和部署拓扑见[架构文档](./docs/architecture.md)。
 
 开发环境管理：`make shell` 进入虚拟环境 shell；`make clean-venv && make venv` 重建虚拟环境；需要指定解释器时可执行 `make venv PYTHON=python3.12`。无需手动激活环境，Make 目标通过 `uv run` 使用 `.venv`。
 
@@ -79,6 +82,8 @@ make run
 | 容器服务 | `docker/<service>/Dockerfile` | 每个服务独立 Dockerfile；Compose 中以仓库根为 build context，便于复用 `src/` 和 `config/` |
 | 测试 | `tests/` | 与被测模块/领域对应命名；单元测试不依赖外部模型或真实 MCP server |
 
+初次贡献可按“配置/Prompt → 领域代码与工具 → 模块 manifest → workflow/worker（仅复杂或后台流程需要）→ 测试”的顺序实施；详细验证命令和 CI 规则见 [develop.md](./develop.md)。
+
 领域 Agent 通过 `create_domain_agent("customer_support")` 按名称加载包内 `config/domains/customer_support/`。需要执行时调用 `invoke_domain_agent()`；自定义工具由调用方显式传入，避免不同业务领域互相导入或意外暴露工具：
 
 ```python
@@ -138,7 +143,7 @@ resume_subagent = create_resume_parser_subagent(model=model)
 graph = create_main_graph(additional_subagents=[resume_subagent])
 ```
 
-Compose 中简历 MCP 和 PostgreSQL 仅加入 app 可访问的内部网络，数据库端口不发布到宿主机。Compose 部署由容器内的 `RESUME_DATABASE_URL` 连接数据库。本机运行 Python MCP 服务需使用单独可达的 PostgreSQL，并在 `.env` 中设置 `RESUME_DATABASE_URL`；MCP 地址为 `http://localhost:8002/mcp`。实际部署仍应配置网络访问控制、认证/TLS 和符合组织要求的隐私、保留及删除策略。
+Compose 中简历 MCP 和 PostgreSQL 仅加入 app 可访问的内部网络，数据库端口不发布到宿主机。Compose 部署由容器内的 `RESUME_DATABASE_URL` 连接数据库。本机运行 Python MCP 服务需使用单独可达的 PostgreSQL，并在 `.env` 中设置 `RESUME_DATABASE_URL`；MCP 地址为 `http://localhost:8002/mcp`，本机数据库示例见[开发指南](./develop.md)。实际部署仍应配置网络访问控制、认证/TLS 和符合组织要求的隐私、保留及删除策略。
 
 ## 主 Agent、MCP 与 AG-UI
 
@@ -190,6 +195,8 @@ docker compose build resume-mcp
 docker compose build litellm
 ```
 
+使用 Compose 全栈运行简历解析时，将 PDF 放入 `./data/resumes`，并向 Agent 提供容器内路径 `/var/lib/compony-agents/resumes/<文件名>.pdf`。该目录只读挂载给 app 和 worker；系统当前不提供文件上传 API。
+
 ## 常用命令
 
 运行 `make help` 查看安装、格式检查、测试、构建和容器命令。首次安装使用 `make install`；`make check` 运行 Ruff 和 pytest；`make build` 构建 Python wheel 和 sdist；`make docker-build` 构建 app、简历 MCP 和 LiteLLM 镜像。也可分别运行 `make docker-build-app`、`make docker-build-resume-mcp` 或 `make docker-build-litellm`。
@@ -212,7 +219,7 @@ docker compose build litellm
 | `AGUI_ALLOWED_ORIGINS` | 允许直连 Agent API 的浏览器 origin，多个值用逗号分隔；默认 `http://localhost:3000` |
 | `AGENT_CONFIG_DIR` | 可选领域配置覆盖目录；默认使用包内 `config/domains/` |
 | `AGENT_MEMORY_DIR` | Agent memory 数据目录；默认 `.agent-memory/` |
-| `DATABASE_URL` | 可选 PostgreSQL DSN；配置后启用持久化 checkpoint、long-term Store 和后台任务 |
+| `DATABASE_URL` | 可选 PostgreSQL DSN；本机快速开始保持为空以使用进程内 state；配置后启用持久化 checkpoint、long-term Store 和后台任务。Compose 自动注入内部 PostgreSQL DSN |
 | `ENABLED_MODULES` | 逗号分隔的业务模块 ID，默认 `*` |
 | `RESUME_HOST_FILE_DIR` | Compose 简历 PDF 输入目录，默认 `./data/resumes`；容器只读挂载到 app 和 worker |
 | `ASYNC_TASK_POLL_SECONDS` / `ASYNC_TASK_LEASE_SECONDS` / `ASYNC_TASK_MAX_ATTEMPTS` | 后台任务 Worker 轮询间隔、lease 和最大尝试次数 |

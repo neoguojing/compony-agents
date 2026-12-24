@@ -2,11 +2,13 @@
 
 本文覆盖本地 Python 开发、Docker Compose 启动，以及兼容客户端通过 AG-UI 接入的方式。所有命令均从仓库根目录运行。
 
+**建议路径：**只改 Agent 或 API 时，按第 3 节本机启动；需要 PostgreSQL、后台 Worker、简历 MCP 或端到端简历解析时，按第 4 节启动 Compose 全栈。目录和组件关系见[架构文档](./docs/architecture.md)。
+
 ## 1. 前置条件
 
 - Python 3.11 或更高版本
 - [uv](https://docs.astral.sh/uv/)
-- Docker Engine 和 Docker Compose v2（执行镜像启动流程时）
+- Docker Engine 和 Docker Compose v2（使用项目 LiteLLM 或启动全栈 Compose 时；若已有可访问的 LiteLLM endpoint 则可不安装）
 - 宿主机 Ollama/vLLM，或所选云端模型 provider 的 API key（仅实际运行对应模型请求时需要）
 
 检查工具：
@@ -52,7 +54,7 @@ cp .env.example .env
 | `MCP_CONFIG_PATH` | 可选 | 默认使用 Python 包内的 `config/mcp/servers.toml`；仅在需要覆盖 MCP server 定义时设置。 |
 | `RESUME_MCP_URL` | 可选 | 本机默认 `http://localhost:8002/mcp`；Compose app 连接内部 `resume-mcp` service。 |
 | `RESUME_DATABASE_URL` | 可选 | PostgreSQL DSN；本机默认连接 `localhost:5432`，Compose 中连接仅内网可达的 `postgres:5432`。生产环境使用 secret 注入。 |
-| `DATABASE_URL` | 可选 | Supervisor checkpoint、长期 memory 和后台任务队列使用的 PostgreSQL DSN；Compose 自动连接私有 PostgreSQL。 |
+| `DATABASE_URL` | 本机可选，Compose 自动设置 | 本机快速开始留空，使用进程内 checkpoint/store，重启后不保留 state，且不能运行持久任务 Worker；配置 PostgreSQL DSN 后启用持久化。Compose 自动连接私有 PostgreSQL。 |
 | `ENABLED_MODULES` | 可选 | 以逗号分隔的启用模块 ID，默认 `*`；模块 manifest 位于 `src/compony_agents/config/modules/`。 |
 | `RESUME_HOST_FILE_DIR` | Compose 简历解析 | 宿主机简历 PDF 目录，默认 `./data/resumes`；app/worker 只读挂载，并只接受该目录内的文件。 |
 | `ASYNC_TASK_POLL_SECONDS` / `ASYNC_TASK_LEASE_SECONDS` / `ASYNC_TASK_MAX_ATTEMPTS` | 可选 | 后台 workflow Worker 轮询间隔、lease 和最大尝试次数。 |
@@ -78,7 +80,7 @@ make clean-venv && make venv PYTHON=python3.12  # 更换解释器并重建环境
 make clean-venv && make venv        # 删除并重建 .venv
 ```
 
-### 本机运行 API 和简历 MCP
+### 本机运行 API
 
 主机上的应用默认连接 `http://localhost:4000/v1`。先在 Docker 中单独启动 LiteLLM，再在主机运行应用：
 
@@ -87,13 +89,26 @@ docker compose up -d --build litellm
 make run
 ```
 
-简历解析还需独立的简历 MCP 服务：
+本机 API 快速开始不需要 PostgreSQL 或简历 MCP。若 `DATABASE_URL` 留空，Agent checkpoint 和 memory store 使用进程内后端；长任务 Worker 需要 PostgreSQL。要在本机运行简历解析，还需额外启动 PostgreSQL 和简历 MCP。可用下面的 loopback-only PostgreSQL 容器作为本地开发依赖（卷会保留数据）：
+
+```bash
+docker run --name compony-agents-dev-postgres -d \
+  --restart unless-stopped \
+  -p 127.0.0.1:5432:5432 \
+  -e POSTGRES_DB=resumes \
+  -e POSTGRES_USER=resume \
+  -e POSTGRES_PASSWORD=local-resume-password \
+  -v compony-agents-dev-postgres-data:/var/lib/postgresql/data \
+  postgres:17-alpine
+```
+
+等待数据库就绪（`docker exec compony-agents-dev-postgres pg_isready -U resume -d resumes` 返回 accepting connections）。示例 `.env` 中的 `RESUME_DATABASE_URL` 已指向该数据库；若更改了密码，需同步更新此 DSN。若还需要本机 API 的持久化 state 和后台任务，将 `DATABASE_URL` 设为 `postgresql://resume:local-resume-password@localhost:5432/resumes`，再运行简历 MCP：
 
 ```bash
 make run-resume-mcp
 ```
 
-运行本机 Python 服务前，请提供一个本机可访问的 PostgreSQL 实例，并在 `.env` 中设置对应的 `RESUME_DATABASE_URL`。Compose 中的 PostgreSQL 仅允许内部服务访问，不发布宿主机端口。
+停止/重启本机数据库容器可分别使用 `docker stop compony-agents-dev-postgres` 和 `docker start compony-agents-dev-postgres`。Compose 自带的 PostgreSQL 不发布宿主机端口，不能直接供主机上的 Python 服务访问；使用全栈 Compose 时不需要单独启动该容器或 MCP 服务。
 
 LiteLLM 本地地址为 `http://localhost:4000`，Agent API 为 `http://localhost:8000`，本机简历 MCP endpoint 为 `http://localhost:8002/mcp`。默认模型为宿主机 Ollama 中的 `qwen3.8:27b`；容器访问宿主机使用 `host.docker.internal` 地址。关闭本地 LiteLLM：
 

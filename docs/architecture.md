@@ -4,7 +4,7 @@
 
 平台以 Supervisor 协调不同业务领域，通过 DeepAgents/LangGraph 组合本地 SubAgent、动态并行子图和 PostgreSQL 持久化后台任务。业务执行能力通过领域代码或独立 MCP 服务提供；模块 manifest 决定某个部署启用哪些业务能力。
 
-模块 manifest 是声明式注册，不会从配置中导入任意 Python 代码。当前可执行 workflow 由 Python 注册表显式允许，避免仅凭配置就开放没有 Worker 实现的队列任务。新增业务要同时实现领域 Agent/MCP/workflow，并将 workflow ID 加入注册表与 Worker handler。
+模块 manifest 是声明式注册，不会从配置中导入任意 Python 代码。当前可执行 workflow 由 Python 注册表显式允许，避免仅凭配置就开放没有 Worker 实现的队列任务。新增业务按需提供领域 Agent、业务代码和 MCP 能力；只有复杂流程才需要 LangGraph workflow，只有需要后台执行的流程才需要注册 Worker handler。
 
 ```mermaid
 flowchart TB
@@ -158,6 +158,7 @@ flowchart TD
 
 ## 5. PostgreSQL 与文件持久化
 
+- 本机快速开始默认将 `DATABASE_URL` 留空，Agent state 使用进程内后端且重启不保留；配置该变量后启用 PostgreSQL 持久化。Compose 为 app/worker 设置 `DATABASE_URL`，并为简历 MCP 设置 `RESUME_DATABASE_URL`，均连接内部 PostgreSQL。
 - **Checkpoint**：`PostgresSaver` 持久化 Agent/workflow 执行状态，可跨请求恢复。
 - **长期 Memory**：`PostgresStore` 持久化由业务 Memory tool 保存的 JSON facts；namespace 按 module 和 owner 隔离。此处不是向量检索，不应将其描述为 pgvector 搜索。
 - **任务队列**：应用自建 `agent_tasks` 表，保存 payload、状态、租约、尝试次数、错误、结果和所有者。
