@@ -1,7 +1,10 @@
+from pathlib import Path
+from types import SimpleNamespace
+
 import pytest
 
+from compony_agents.agents import mcp as mcp_client
 from compony_agents.agents.mcp import load_mcp_tools
-from compony_agents.mcp_server import invoke_agent, list_agents
 
 
 @pytest.mark.asyncio
@@ -12,10 +15,35 @@ async def test_load_mcp_tools_returns_empty_for_no_servers(tmp_path) -> None:
     assert await load_mcp_tools(config_path) == []
 
 
-def test_mcp_list_agents_exposes_configured_domains() -> None:
-    assert any(agent["domain"] == "customer_support" for agent in list_agents())
+@pytest.mark.asyncio
+async def test_load_mcp_tools_uses_packaged_config_by_default(tmp_path, monkeypatch) -> None:
+    config_path = tmp_path / "servers.toml"
+    config_path.write_text("[servers]\n", encoding="utf-8")
+    monkeypatch.setattr(
+        mcp_client,
+        "get_settings",
+        lambda: SimpleNamespace(mcp_config_path=config_path),
+    )
+
+    assert await load_mcp_tools() == []
 
 
-def test_mcp_invoke_agent_rejects_blank_message() -> None:
-    with pytest.raises(ValueError, match="must not be empty"):
-        invoke_agent("customer_support", " ")
+def test_mcp_server_config_uses_settings_default_for_resume_url(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config_path = tmp_path / "servers.toml"
+    config_path.write_text(
+        '[servers.resume]\ntransport = "streamable_http"\nurl = "${RESUME_MCP_URL}"\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        mcp_client,
+        "get_settings",
+        lambda: SimpleNamespace(
+            mcp_config_path=config_path,
+            resume_mcp_url="http://resume-mcp.test/mcp",
+        ),
+    )
+
+    assert mcp_client.load_mcp_server_config("resume")["url"] == "http://resume-mcp.test/mcp"

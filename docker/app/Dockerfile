@@ -18,10 +18,11 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PATH="/app/.venv/bin:$PATH"
 
-RUN useradd --create-home --uid 10001 app
+RUN useradd --create-home --uid 10001 app \
+    && mkdir -p /var/lib/compony-agents/memory \
+    && chown -R app:app /var/lib/compony-agents
 WORKDIR /app
 COPY --from=builder /app/.venv /app/.venv
-COPY agents ./agents
 USER app
 EXPOSE 8000
 CMD ["uvicorn", "compony_agents.api:app", "--host", "0.0.0.0", "--port", "8000"]

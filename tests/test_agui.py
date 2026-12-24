@@ -4,23 +4,23 @@ from compony_agents.api import app
 from compony_agents.settings import get_settings
 
 
-def test_agui_capabilities_advertise_openbot_guidance() -> None:
-    response = TestClient(app).get("/agent/capabilities")
+def test_agui_endpoint_is_registered() -> None:
+    response = TestClient(app).post("/agent", json={})
 
-    assert response.status_code == 200
-    assert response.json()["custom"]["openbot.runGuidance"] == {"version": 1}
+    assert response.status_code == 422
 
 
-def test_agui_capabilities_require_configured_bearer_token(monkeypatch) -> None:
+def test_agui_endpoint_requires_configured_bearer_token(monkeypatch) -> None:
     monkeypatch.setattr(get_settings(), "agui_api_key", "test-token")
     client = TestClient(app)
 
-    assert client.get("/agent/capabilities").status_code == 401
-    response = client.get(
-        "/agent/capabilities",
+    assert client.post("/agent", json={}).status_code == 401
+    response = client.post(
+        "/agent",
+        json={},
         headers={"Authorization": "Bearer test-token"},
     )
-    assert response.status_code == 200
+    assert response.status_code == 422
 
 
 def test_agui_endpoint_allows_configured_browser_origin() -> None:

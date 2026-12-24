@@ -13,49 +13,104 @@ services:
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:-local-dev-master-key-change-this}
       AGUI_AGENT_DOMAIN: ${AGUI_AGENT_DOMAIN:-customer_support}
       AGUI_API_KEY: ${AGUI_API_KEY:-}
-      AGUI_ALLOWED_ORIGINS: ${AGUI_ALLOWED_ORIGINS:-http://localhost:3010}
-      AGENT_CONFIG_DIR: /app/agents/domains
+      AGUI_ALLOWED_ORIGINS: ${AGUI_ALLOWED_ORIGINS:-http://localhost:3000}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-resume}:${POSTGRES_PASSWORD:-local-resume-password}@postgres:5432/${POSTGRES_DB:-resumes}
+      ENABLED_MODULES: ${ENABLED_MODULES:-*}
       AGENT_MEMORY_DIR: /var/lib/compony-agents/memory
+      RESUME_FILE_DIR: /var/lib/compony-agents/resumes
+      RESUME_MCP_URL: http://resume-mcp:8002/mcp
     ports:
       - "${APP_PORT:-8000}:8000"
     volumes:
       - agent-memory:/var/lib/compony-agents/memory
+      - ${RESUME_HOST_FILE_DIR:-./data/resumes}:/var/lib/compony-agents/resumes:ro
     depends_on:
       litellm:
         condition: service_healthy
+      resume-mcp:
+        condition: service_healthy
+    networks:
+      - default
+      - resume-private
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/healthz')"]
       interval: 30s
       timeout: 5s
       retries: 3
 
-  mcp:
+  worker:
+    image: compony-agents:local
+    restart: unless-stopped
     build:
       context: .
-      dockerfile: docker/mcp/Dockerfile
+      dockerfile: docker/app/Dockerfile
       args:
         PYTHON_BASE_IMAGE: ${PYTHON_BASE_IMAGE:-public.ecr.aws/docker/library/python:3.12-slim}
-    image: compony-agents-mcp:local
+    command: ["python", "-m", "compony_agents.workers.async_tasks"]
     environment:
       OPENAI_MODEL: ${OPENAI_MODEL:-qwen-27b}
       OPENAI_BASE_URL: ${LITELLM_BASE_URL:-http://litellm:4000/v1}
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:-local-dev-master-key-change-this}
-      AGENT_CONFIG_DIR: /app/agents/domains
+      DATABASE_URL: postgresql://${POSTGRES_USER:-resume}:${POSTGRES_PASSWORD:-local-resume-password}@postgres:5432/${POSTGRES_DB:-resumes}
+      RESUME_MCP_URL: http://resume-mcp:8002/mcp
+      RESUME_FILE_DIR: /var/lib/compony-agents/resumes
       AGENT_MEMORY_DIR: /var/lib/compony-agents/memory
-      MCP_HOST: 0.0.0.0
-      MCP_PORT: 8001
-    ports:
-      - "${MCP_PORT:-8001}:8001"
+      ASYNC_TASK_POLL_SECONDS: ${ASYNC_TASK_POLL_SECONDS:-1}
+      ASYNC_TASK_LEASE_SECONDS: ${ASYNC_TASK_LEASE_SECONDS:-120}
+      ASYNC_TASK_MAX_ATTEMPTS: ${ASYNC_TASK_MAX_ATTEMPTS:-3}
     volumes:
       - agent-memory:/var/lib/compony-agents/memory
+      - ${RESUME_HOST_FILE_DIR:-./data/resumes}:/var/lib/compony-agents/resumes:ro
     depends_on:
+      app:
+        condition: service_healthy
+      resume-mcp:
+        condition: service_healthy
       litellm:
         condition: service_healthy
+    networks:
+      - default
+      - resume-private
+
+  resume-mcp:
+    image: compony-agents-resume-mcp:local
+    build:
+      context: .
+      dockerfile: docker/resume-mcp/Dockerfile
+      args:
+        PYTHON_BASE_IMAGE: ${PYTHON_BASE_IMAGE:-public.ecr.aws/docker/library/python:3.12-slim}
+    environment:
+      RESUME_MCP_HOST: 0.0.0.0
+      RESUME_MCP_PORT: 8002
+      RESUME_DATABASE_URL: postgresql://${POSTGRES_USER:-resume}:${POSTGRES_PASSWORD:-local-resume-password}@postgres:5432/${POSTGRES_DB:-resumes}
+    expose:
+      - "8002"
+    networks:
+      - resume-private
+    depends_on:
+      postgres:
+        condition: service_healthy
     healthcheck:
-      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('localhost', 8001), timeout=2).close()"]
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('localhost', 8002), timeout=2).close()"]
       interval: 30s
       timeout: 5s
       retries: 3
+
+  postgres:
+    image: ${POSTGRES_IMAGE:-postgres:17-alpine}
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-resumes}
+      POSTGRES_USER: ${POSTGRES_USER:-resume}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local-resume-password}
+    volumes:
+      - resume-postgres-data:/var/lib/postgresql/data
+    networks:
+      - resume-private
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 10s
+      timeout: 5s
+      retries: 5
 
   litellm:
     build:
@@ -96,3 +151,8 @@ services:
 
 volumes:
   agent-memory:
+  resume-postgres-data:
+
+networks:
+  resume-private:
+    internal: true

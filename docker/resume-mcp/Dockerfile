@@ -21,7 +21,6 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 RUN useradd --create-home --uid 10001 app
 WORKDIR /app
 COPY --from=builder /app/.venv /app/.venv
-COPY agents ./agents
 USER app
-EXPOSE 8001
-CMD ["python", "-m", "compony_agents.mcp_server"]
+EXPOSE 8002
+CMD ["python", "-m", "compony_agents.mcp_servers.resumes.server"]

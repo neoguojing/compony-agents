@@ -1,7 +1,0 @@
-ARG OPENBOT_IMAGE=ghcr.io/copilotkit/openbot:latest
-FROM ${OPENBOT_IMAGE}
-
-ENV EMBEDDED_POSTGRES=on \
-    OPENBOT_SINGLE_USER=true
-
-EXPOSE 3001

@@ -5,6 +5,7 @@ import pytest
 from langchain_core.runnables import RunnableLambda
 
 from compony_agents.agents import main_agent, runtime
+from compony_agents.platform.registry import ModuleManifest
 
 
 def test_create_domain_subagents_isolates_tools_and_loads_agent_context(
@@ -75,6 +76,21 @@ def test_create_domain_subagents_rejects_tools_for_unknown_domains(
         runtime.create_domain_subagents(config_dir=config_dir, tools_by_domain={"unknown": []})
 
 
+def test_create_domain_subagents_rejects_enabled_domain_without_configuration(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config_dir = tmp_path / "domains"
+    monkeypatch.setattr(
+        runtime,
+        "get_settings",
+        lambda: SimpleNamespace(agent_config_dir=config_dir, agent_memory_dir=tmp_path),
+    )
+
+    with pytest.raises(LookupError, match="enabled domain"):
+        runtime.create_domain_subagents(config_dir=config_dir, enabled_domains=["resume"])
+
+
 def test_create_main_graph_builds_generic_supervisor(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -109,6 +125,81 @@ def test_create_main_graph_builds_generic_supervisor(
     assert captured["name"] == "main_agent"
     assert captured["tools"] == main_tools
     assert captured["subagents"] == domain_subagents
-    assert captured["middleware"]
+    assert captured["middleware"] == []
     assert "general-purpose main agent and supervisor" in captured["system_prompt"]
     assert "`billing` specialist as a starting point" in captured["system_prompt"]
+
+
+def test_create_main_graph_registers_additional_subagents(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = SimpleNamespace(
+        agui_agent_domain="billing",
+        agent_config_dir=tmp_path,
+        litellm_master_key="test-key",
+        openai_base_url="http://localhost/v1",
+        openai_model="test-model",
+    )
+    compiled_subagent = {
+        "name": "pdf_parser",
+        "description": "Parse PDFs",
+        "runnable": RunnableLambda(lambda state: state),
+    }
+    captured: dict[str, object] = {}
+    monkeypatch.setattr(main_agent, "get_settings", lambda: settings)
+    monkeypatch.setattr(main_agent, "load_agent", lambda *_: None)
+    monkeypatch.setattr(main_agent, "create_domain_subagents", lambda **_: [])
+    monkeypatch.setattr(main_agent, "ChatOpenAI", lambda **_: "model")
+    monkeypatch.setattr(
+        main_agent,
+        "create_deep_agent",
+        lambda **kwargs: captured.update(kwargs) or "compiled-main-graph",
+    )
+
+    graph = main_agent.create_main_graph(additional_subagents=[compiled_subagent])
+
+    assert graph == "compiled-main-graph"
+    assert captured["subagents"] == [compiled_subagent]
+
+
+def test_create_main_graph_falls_back_to_an_enabled_domain(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = SimpleNamespace(
+        agui_agent_domain="customer_support",
+        agent_config_dir=tmp_path,
+        litellm_master_key="test-key",
+        openai_base_url="http://localhost/v1",
+        openai_model="test-model",
+        database_url="",
+    )
+    module = ModuleManifest(
+        id="resume",
+        version="1.0",
+        description="Resume specialist",
+        agent_domain="resume",
+        memory_enabled=False,
+    )
+    captured: dict[str, object] = {}
+    monkeypatch.setattr(main_agent, "get_settings", lambda: settings)
+    monkeypatch.setattr(main_agent, "_configured_modules", lambda _settings: [module])
+    monkeypatch.setattr(main_agent, "load_agent", lambda *_: None)
+    monkeypatch.setattr(
+        main_agent,
+        "create_domain_subagents",
+        lambda **kwargs: captured.update(kwargs) or [],
+    )
+    monkeypatch.setattr(main_agent, "ChatOpenAI", lambda **_: "model")
+    monkeypatch.setattr(
+        main_agent,
+        "create_deep_agent",
+        lambda **kwargs: captured.update(kwargs) or "compiled-main-graph",
+    )
+
+    graph = main_agent.create_main_graph()
+
+    assert graph == "compiled-main-graph"
+    assert captured["enabled_domains"] == ["resume"]
+    assert "`resume` specialist as a starting point" in captured["system_prompt"]
