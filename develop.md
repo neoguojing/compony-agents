@@ -52,7 +52,7 @@ cp .env.example .env
 | `AGENT_CONFIG_DIR` | 可选 | 默认使用 Python 包内的 `config/domains/`；仅在需要覆盖领域 Agent 配置时设置自定义目录。 |
 | `AGENT_MEMORY_DIR` | 可选 | 本机默认 `.agent-memory/`；Compose 设置为 `/var/lib/compony-agents/memory` 并挂载命名 volume。memory 数据不会放进安装包。 |
 | `MCP_CONFIG_PATH` | 可选 | 默认使用 Python 包内的 `config/mcp/servers.toml`；仅在需要覆盖 MCP server 定义时设置。 |
-| `RESUME_MCP_URL` | 可选 | 本机默认 `http://localhost:8002/mcp`；Compose app 连接内部 `resume-mcp` service。 |
+| `RESUME_MCP_URL` | 可选 | 简历 MCP 的 LiteLLM 代理 endpoint；本机默认 `http://localhost:4000/resume_mcp/mcp`，Compose app/worker 使用 `http://litellm:4000/resume_mcp/mcp`。 |
 | `RESUME_DATABASE_URL` | 可选 | PostgreSQL DSN；本机默认连接 `localhost:5432`，Compose 中连接仅内网可达的 `postgres:5432`。生产环境使用 secret 注入。 |
 | `DATABASE_URL` | 本机可选，Compose 自动设置 | 本机快速开始留空，使用进程内 checkpoint/store，重启后不保留 state，且不能运行持久任务 Worker；配置 PostgreSQL DSN 后启用持久化。Compose 自动连接私有 PostgreSQL。 |
 | `ENABLED_MODULES` | 可选 | 以逗号分隔的启用模块 ID，默认 `*`；模块 manifest 位于 `src/compony_agents/config/modules/`。 |
@@ -102,15 +102,15 @@ docker run --name compony-agents-dev-postgres -d \
   postgres:17-alpine
 ```
 
-等待数据库就绪（`docker exec compony-agents-dev-postgres pg_isready -U resume -d resumes` 返回 accepting connections）。示例 `.env` 中的 `RESUME_DATABASE_URL` 已指向该数据库；若更改了密码，需同步更新此 DSN。若还需要本机 API 的持久化 state 和后台任务，将 `DATABASE_URL` 设为 `postgresql://resume:local-resume-password@localhost:5432/resumes`，再运行简历 MCP：
+等待数据库就绪（`docker exec compony-agents-dev-postgres pg_isready -U resume -d resumes` 返回 accepting connections）。示例 `.env` 中的 `RESUME_DATABASE_URL` 已指向该数据库；若更改了密码，需同步更新此 DSN。若还需要本机 API 的持久化 state 和后台任务，将 `DATABASE_URL` 设为 `postgresql://resume:local-resume-password@localhost:5432/resumes`，再启动 LiteLLM 代理和简历 MCP 服务：
 
 ```bash
-make run-resume-mcp
+docker compose up -d --build litellm resume-mcp
 ```
 
-停止/重启本机数据库容器可分别使用 `docker stop compony-agents-dev-postgres` 和 `docker start compony-agents-dev-postgres`。Compose 自带的 PostgreSQL 不发布宿主机端口，不能直接供主机上的 Python 服务访问；使用全栈 Compose 时不需要单独启动该容器或 MCP 服务。
+停止/重启本机数据库容器可分别使用 `docker stop compony-agents-dev-postgres` 和 `docker start compony-agents-dev-postgres`。以上 Compose 命令会按依赖启动项目 PostgreSQL 和简历 MCP；本机运行的应用仍需通过 LiteLLM 访问 MCP。Compose 自带的 PostgreSQL 不发布宿主机端口，不能直接供主机上的 Python 服务访问；使用全栈 Compose 时不需要单独启动数据库或 MCP 服务。
 
-LiteLLM 本地地址为 `http://localhost:4000`，Agent API 为 `http://localhost:8000`，本机简历 MCP endpoint 为 `http://localhost:8002/mcp`。默认模型为宿主机 Ollama 中的 `qwen3.8:27b`；容器访问宿主机使用 `host.docker.internal` 地址。关闭本地 LiteLLM：
+LiteLLM 本地地址为 `http://localhost:4000`，Agent API 为 `http://localhost:8000`，简历 MCP 代理 endpoint 为 `http://localhost:4000/resume_mcp/mcp`。MCP 请求会使用 `LITELLM_MASTER_KEY` 作为 `x-litellm-api-key`。默认模型为宿主机 Ollama 中的 `qwen3.8:27b`；容器访问宿主机使用 `host.docker.internal` 地址。关闭本地 LiteLLM：
 
 ```bash
 docker compose stop litellm
@@ -133,7 +133,7 @@ docker compose ps
 | 服务 | 本机地址 | 用途 |
 | --- | --- | --- |
 | `app` | `http://localhost:8000` | FastAPI、主 Agent 和 AG-UI endpoint |
-| `resume-mcp` | 仅内部网络 `http://resume-mcp:8002/mcp` | 私有简历 CRUD MCP；不映射宿主机端口 |
+| `resume-mcp` | LiteLLM 上游 `http://resume-mcp:8002/mcp` | 私有简历 CRUD MCP；仅 LiteLLM 经内部网络访问，不映射宿主机端口 |
 | `worker` | 无宿主机端口 | PostgreSQL 持久化后台任务；启动时等待 app 健康检查通过 |
 | `postgres` | 仅内部网络 `postgres:5432` | 简历、Agent checkpoint/store 和任务队列数据库；不发布宿主机端口，数据保存在 `resume-postgres-data` volume |
 | `litellm` | `http://localhost:4000` | 模型 Proxy |
@@ -202,7 +202,7 @@ curl -N http://localhost:8000/agent \
 
 1. 在 `src/compony_agents/config/domains/<domain>/` 添加领域指令、子 Agent 和技能；领域 Python 工具放在 `src/compony_agents/domains/<domain>/`。
 2. 新增配置项时同步修改 `src/compony_agents/settings.py` 和 `.env.example`；不要提交密钥或真实 memory。
-3. 业务工具通过主 Agent 构造函数显式注入；外部 MCP server 在 `src/compony_agents/config/mcp/servers.toml` 配置。新增独立 MCP server 时在 `src/compony_agents/mcp_servers/<service>/` 建立服务包，并同步添加服务专属 Dockerfile/Compose 配置；领域业务逻辑放在 `domains/`。简历 CRUD 使用独立、仅内网可达的 `resume-mcp` 和 PostgreSQL。MCP 是可选工具协议，不是主 Agent runtime。
+3. 业务工具通过主 Agent 构造函数显式注入；LiteLLM 上游 MCP server 在 `config/litellm/config.yaml` 配置，客户端 endpoint/header 在 `src/compony_agents/config/mcp/servers.toml` 配置。新增独立 MCP server 时在 `src/compony_agents/mcp_servers/<service>/` 建立服务包，并同步添加服务专属 Dockerfile/Compose 配置；领域业务逻辑放在 `domains/`。简历 CRUD 经 LiteLLM 代理到内部 `resume-mcp` 和 PostgreSQL。MCP 是可选工具协议，不是主 Agent runtime。
 4. 在 `tests/` 添加不依赖真实模型/MCP server 的测试。
 5. 本地运行 `make check`；若改了依赖，运行 `uv lock` 并提交更新后的 `uv.lock`。
 6. 如改了 Docker/Compose，运行 `docker compose config --quiet` 和 `docker compose build app worker resume-mcp litellm`。

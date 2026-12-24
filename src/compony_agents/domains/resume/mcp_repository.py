@@ -1,6 +1,7 @@
 """MCP-backed persistence adapter used by the resume parsing workflow."""
 
 import json
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -15,8 +16,9 @@ from compony_agents.domains.resume.models import ResumeCreate
 class MCPResumeRepository:
     """Persist validated resume data through the private resume MCP service."""
 
-    def __init__(self, server_url: str):
+    def __init__(self, server_url: str, *, headers: Mapping[str, str] | None = None):
         self.server_url = server_url
+        self.headers = dict(headers or {})
 
     async def save(self, document: BaseModel, *, source_path: Path) -> str:
         resume = ResumeCreate.model_validate(
@@ -25,7 +27,11 @@ class MCPResumeRepository:
                 "source_file_name": source_path.name,
             }
         )
-        async with streamable_http_client(self.server_url) as (read_stream, write_stream, _):
+        async with streamable_http_client(self.server_url, headers=self.headers) as (
+            read_stream,
+            write_stream,
+            _,
+        ):
             async with ClientSession(read_stream, write_stream) as session:
                 await session.initialize()
                 result = await session.call_tool(

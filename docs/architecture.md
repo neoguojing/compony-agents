@@ -18,12 +18,12 @@ flowchart TB
     Queue --> Worker["Async Workflow Worker"]
     Worker --> ResumeFlow["Resume PDF Workflow"]
     LocalFlow --> ResumeFlow
-    ResumeFlow --> ResumeMCP["Resume MCP Server"]
-    Domain --> ResumeMCP
+    ResumeFlow --> Model["LLM / LiteLLM"]
+    Domain --> Model
+    Model --> ResumeMCP["Resume MCP Server"]
     ResumeMCP --> ResumeDB[("PostgreSQL resume records")]
     Supervisor --> Checkpoint[("PostgreSQL Checkpointer + Store")]
     Domain --> Checkpoint
-    ResumeFlow --> Model["LLM / LiteLLM"]
     Supervisor --> Model
     Worker --> Model
     ResumeFlow --> ObjectFiles["共享简历文件目录<br/>app/worker 只读挂载"]
@@ -103,7 +103,7 @@ flowchart TB
 | Memory | `create_memory_tools(module_id)` → `ToolRuntime.store` → PostgreSQL `PostgresStore` | 使用 `("agent-memory", module_id, owner_id)` namespace 隔离业务模块及 user/thread。 |
 | MCP 工具 | `load_mcp_server_config()` → `create_mcp_proxy_tool()` → MCP `ClientSession.call_tool()` | 每个模块只暴露 manifest 指定的 MCP server 和 tool names；MCP 错误显式返回。 |
 | Resume SubAgent | `create_resume_subagents()` → `create_resume_parser_subagent()` 或 `create_dynamic_subagent()` → `create_resume_parser_graph()` | 单 PDF 和批量文件都复用相同的简历 Schema、业务规则和持久化路径。 |
-| 简历保存 | PDF Workflow `save_document` → `MCPResumeRepository.save()` → `resume-mcp` `create_resume` → `PostgresResumeStore.create()` | LLM 只返回结构化数据；MCP 做最终模型验证并写 PostgreSQL。 |
+| 简历保存 | PDF Workflow `save_document` → `MCPResumeRepository.save()` → LiteLLM `/resume_mcp/mcp` → `resume-mcp` `create_resume` → `PostgresResumeStore.create()` | MCP 请求携带 LiteLLM key；MCP 做最终模型验证并写 PostgreSQL。 |
 | 后台任务提交 | `submit_background_task` → `PostgresTaskStore.submit()` → `agent_tasks` | owner 从 LangGraph `user_id` 或 `thread_id` 获取；工具立即返回任务 ID。 |
 | 后台任务执行 | `AsyncTaskWorker.run_forever()` → `claim()` → 注册的 handler → `complete()` / `fail()` | worker 使用数据库 lease 和 heartbeat；失败重试，耗尽次数后终止。 |
 | API 模块查询 | `GET /modules` → `discover_modules()` | 返回当前启用的业务模块和声明能力。 |
@@ -172,16 +172,16 @@ flowchart TD
 flowchart LR
     Browser["Client"] -->|AG-UI :8000| App["app"]
     App -->|LLM API| LLM["litellm :4000"]
-    App -->|Streamable HTTP| ResumeMCP["resume-mcp :8002"]
-    Worker["worker"] -->|LLM API| LLM
-    Worker -->|Streamable HTTP| ResumeMCP
+    App -->|LLM API + MCP| LLM
+    Worker["worker"] -->|LLM API + MCP| LLM
+    LLM -->|MCP HTTP proxy| ResumeMCP["resume-mcp :8002"]
     App --> PG[("postgres :5432")]
     Worker --> PG
     ResumeMCP --> PG
 ```
 
-- `app` 和 `worker` 同时接入默认网络与内部 `resume-private` 网络；简历 MCP 和 PostgreSQL 仅在 `resume-private` 网络，数据库没有宿主机端口映射。
-- `resume-mcp` 独立承载简历 CRUD 工具；PDF parser 的 `MCPResumeRepository` 只依赖 MCP API，不直接连接简历数据库。
+- `app` 和 `worker` 通过 LiteLLM 访问 MCP；LiteLLM 与 `resume-mcp` 使用独立的 `mcp-private` 内部网络。`resume-mcp` 通过专用 `resume-db` 网络访问 PostgreSQL，app/worker 无法绕过 LiteLLM 直连 MCP；数据库没有宿主机端口映射。
+- `resume-mcp` 独立承载简历 CRUD 工具；PDF parser 的 `MCPResumeRepository` 只调用 LiteLLM 的 MCP 路由，不直接连接简历数据库或绕过代理访问 MCP。
 - 生产部署需要覆盖 Compose 的开发密码、配置认证/网络策略，并按组织隐私与保留策略保护简历和 memory 数据。
 
 ## 7. 模块扩展和启停

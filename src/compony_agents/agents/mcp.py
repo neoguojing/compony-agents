@@ -27,7 +27,11 @@ def _expand_environment(value: Any, environment: dict[str, str] | None = None) -
 
 def _mcp_environment() -> dict[str, str]:
     settings = get_settings()
-    return {**os.environ, "RESUME_MCP_URL": getattr(settings, "resume_mcp_url", "")}
+    return {
+        **os.environ,
+        "LITELLM_MASTER_KEY": getattr(settings, "litellm_master_key", ""),
+        "RESUME_MCP_URL": getattr(settings, "resume_mcp_url", ""),
+    }
 
 
 async def load_mcp_tools(config_path: Path | str | None = None) -> list[BaseTool]:
@@ -54,13 +58,22 @@ def create_mcp_proxy_tool(
     server_url = server_config.get("url")
     if transport != "streamable_http" or not isinstance(server_url, str):
         raise ValueError(f"MCP server {server_name!r} must use streamable_http with a URL.")
+    headers = server_config.get("headers", {})
+    if not isinstance(headers, dict) or not all(
+        isinstance(key, str) and isinstance(value, str) for key, value in headers.items()
+    ):
+        raise ValueError(f"MCP server {server_name!r} headers must be string pairs.")
     if not allowed_tools:
         raise ValueError(f"MCP server {server_name!r} has no allowlisted tools.")
 
     async def invoke_mcp_tool(tool_name: str, arguments: dict[str, Any]) -> str:
         if tool_name not in allowed_tools:
             raise ValueError(f"Tool {tool_name!r} is not allowed for MCP server {server_name!r}.")
-        async with streamable_http_client(server_url) as (read_stream, write_stream, _):
+        async with streamable_http_client(server_url, headers=headers) as (
+            read_stream,
+            write_stream,
+            _,
+        ):
             async with ClientSession(read_stream, write_stream) as session:
                 await session.initialize()
                 result = await session.call_tool(tool_name, arguments=arguments)

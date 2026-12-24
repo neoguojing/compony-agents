@@ -18,7 +18,7 @@ services:
       ENABLED_MODULES: ${ENABLED_MODULES:-*}
       AGENT_MEMORY_DIR: /var/lib/compony-agents/memory
       RESUME_FILE_DIR: /var/lib/compony-agents/resumes
-      RESUME_MCP_URL: http://resume-mcp:8002/mcp
+      RESUME_MCP_URL: http://litellm:4000/resume_mcp/mcp
     ports:
       - "${APP_PORT:-8000}:8000"
     volumes:
@@ -52,7 +52,7 @@ services:
       OPENAI_BASE_URL: ${LITELLM_BASE_URL:-http://litellm:4000/v1}
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:-local-dev-master-key-change-this}
       DATABASE_URL: postgresql://${POSTGRES_USER:-resume}:${POSTGRES_PASSWORD:-local-resume-password}@postgres:5432/${POSTGRES_DB:-resumes}
-      RESUME_MCP_URL: http://resume-mcp:8002/mcp
+      RESUME_MCP_URL: http://litellm:4000/resume_mcp/mcp
       RESUME_FILE_DIR: /var/lib/compony-agents/resumes
       AGENT_MEMORY_DIR: /var/lib/compony-agents/memory
       ASYNC_TASK_POLL_SECONDS: ${ASYNC_TASK_POLL_SECONDS:-1}
@@ -86,7 +86,8 @@ services:
     expose:
       - "8002"
     networks:
-      - resume-private
+      - resume-db
+      - mcp-private
     depends_on:
       postgres:
         condition: service_healthy
@@ -106,6 +107,7 @@ services:
       - resume-postgres-data:/var/lib/postgresql/data
     networks:
       - resume-private
+      - resume-db
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
       interval: 10s
@@ -142,6 +144,9 @@ services:
       - "host.docker.internal:host-gateway"
     ports:
       - "${LITELLM_PORT:-4000}:4000"
+    networks:
+      - default
+      - mcp-private
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:4000/health/liveliness')"]
       interval: 30s
@@ -155,4 +160,8 @@ volumes:
 
 networks:
   resume-private:
+    internal: true
+  resume-db:
+    internal: true
+  mcp-private:
     internal: true

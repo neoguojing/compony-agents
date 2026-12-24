@@ -143,7 +143,7 @@ resume_subagent = create_resume_parser_subagent(model=model)
 graph = create_main_graph(additional_subagents=[resume_subagent])
 ```
 
-Compose 中简历 MCP 和 PostgreSQL 仅加入 app 可访问的内部网络，数据库端口不发布到宿主机。Compose 部署由容器内的 `RESUME_DATABASE_URL` 连接数据库。本机运行 Python MCP 服务需使用单独可达的 PostgreSQL，并在 `.env` 中设置 `RESUME_DATABASE_URL`；MCP 地址为 `http://localhost:8002/mcp`，本机数据库示例见[开发指南](./develop.md)。实际部署仍应配置网络访问控制、认证/TLS 和符合组织要求的隐私、保留及删除策略。
+Compose 中简历 MCP 由 LiteLLM 代理，应用通过 `http://litellm:4000/resume_mcp/mcp` 调用；代理到 MCP 的上游连接使用内部网络，数据库端口不发布到宿主机。Compose 部署由容器内的 `RESUME_DATABASE_URL` 连接数据库。本机运行应用时，简历 MCP endpoint 默认是 LiteLLM 的 `http://localhost:4000/resume_mcp/mcp`；需要简历解析时还需启动 Compose 中的 `resume-mcp` 和 PostgreSQL。请求使用 `x-litellm-api-key: Bearer <LITELLM_MASTER_KEY>`，本机数据库示例见[开发指南](./develop.md)。实际部署仍应配置网络访问控制、认证/TLS 和符合组织要求的隐私、保留及删除策略。
 
 ## 主 Agent、MCP 与 AG-UI
 
@@ -185,7 +185,7 @@ result = invoke_domain_agent("customer_support", "你好", tools=tools)
 docker compose up --build -d
 ```
 
-LiteLLM Proxy 地址为 `http://localhost:4000`，Agent API 地址为 `http://localhost:8000`。简历 CRUD MCP 仅通过 Compose 内网提供，不映射宿主机端口。LiteLLM 默认模型别名为 `qwen-27b`，路由及其他模型别名见 `config/litellm/config.yaml`。
+LiteLLM Proxy 地址为 `http://localhost:4000`，Agent API 地址为 `http://localhost:8000`。简历 CRUD MCP 由 LiteLLM 的 `/resume_mcp/mcp` 路由代理，上游仅在 Compose 内部网络可达，不映射宿主机端口。LiteLLM 默认模型别名为 `qwen-27b`，模型和 MCP 路由见 `config/litellm/config.yaml`。
 
 项目服务镜像各自有独立 Dockerfile，可单独构建：
 
@@ -224,7 +224,7 @@ docker compose build litellm
 | `RESUME_HOST_FILE_DIR` | Compose 简历 PDF 输入目录，默认 `./data/resumes`；容器只读挂载到 app 和 worker |
 | `ASYNC_TASK_POLL_SECONDS` / `ASYNC_TASK_LEASE_SECONDS` / `ASYNC_TASK_MAX_ATTEMPTS` | 后台任务 Worker 轮询间隔、lease 和最大尝试次数 |
 | `MCP_CONFIG_PATH` | 可选 MCP 配置覆盖文件；默认使用包内 `config/mcp/servers.toml` |
-| `RESUME_MCP_URL` | 简历解析调用的简历 MCP endpoint；本机默认 `http://localhost:8002/mcp`，Compose 自动指向内部服务 |
+| `RESUME_MCP_URL` | 简历解析调用的 LiteLLM MCP endpoint；本机默认 `http://localhost:4000/resume_mcp/mcp`，Compose 使用 `http://litellm:4000/resume_mcp/mcp` |
 | `RESUME_DATABASE_URL` | 简历 PostgreSQL 连接串；本机默认连接 `localhost:5432`，Compose 内部连接 `postgres:5432`。生产环境通过 secret 注入 |
 | `POSTGRES_DB` / `POSTGRES_USER` / `POSTGRES_PASSWORD` | Compose PostgreSQL 初始化参数；默认值仅供本地开发，部署必须设置强密码并妥善保管 |
 | `POSTGRES_IMAGE` | 可选 PostgreSQL 镜像，默认 `postgres:17-alpine`；部署建议固定已验证的版本或 digest |

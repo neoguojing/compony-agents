@@ -21,7 +21,7 @@ class Settings(BaseSettings):
     module_config_dir: Path = _PACKAGE_CONFIG_DIR / "modules"
     enabled_modules: str = "*"
     mcp_config_path: Path = _PACKAGE_CONFIG_DIR / "mcp" / "servers.toml"
-    resume_mcp_url: str = "http://localhost:8002/mcp"
+    resume_mcp_url: str = "http://localhost:4000/resume_mcp/mcp"
     resume_database_url: str = "postgresql://resume:local-resume-password@localhost:5432/resumes"
     resume_file_dir: Path | None = None
     database_url: str = ""

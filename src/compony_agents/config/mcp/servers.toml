@@ -12,3 +12,6 @@
 [servers.resume]
 transport = "streamable_http"
 url = "${RESUME_MCP_URL}"
+
+[servers.resume.headers]
+x-litellm-api-key = "Bearer ${LITELLM_MASTER_KEY}"

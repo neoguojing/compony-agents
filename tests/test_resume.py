@@ -191,8 +191,11 @@ async def test_resume_parser_persists_valid_resume_through_mcp(
     mcp_calls: list[tuple[str, dict[str, Any]]] = []
     response = SimpleNamespace(isError=False, structuredContent={"id": "resume-123"}, content=[])
 
+    transport_headers: list[dict[str, str]] = []
+
     @asynccontextmanager
-    async def fake_transport(_url: str):
+    async def fake_transport(_url: str, *, headers: dict[str, str]):
+        transport_headers.append(headers)
         yield object(), object(), object()
 
     monkeypatch.setattr(mcp_repository, "streamable_http_client", fake_transport)
@@ -215,6 +218,7 @@ async def test_resume_parser_persists_valid_resume_through_mcp(
     assert mcp_calls[0][0] == "create_resume"
     assert mcp_calls[0][1]["resume"]["full_name"] == "Ada Lovelace"
     assert mcp_calls[0][1]["resume"]["source_file_name"] == "candidate.pdf"
+    assert transport_headers == [{"x-litellm-api-key": "Bearer local-dev-master-key-change-this"}]
 
 
 @pytest.mark.asyncio
@@ -227,7 +231,7 @@ async def test_resume_parser_sends_invalid_contact_data_to_review(
     mcp_calls: list[tuple[str, dict[str, Any]]] = []
 
     @asynccontextmanager
-    async def unexpected_transport(_url: str):
+    async def unexpected_transport(_url: str, *, headers: dict[str, str]):
         pytest.fail("Invalid resumes must not call the MCP persistence service.")
         yield object(), object(), object()
 

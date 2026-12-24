@@ -51,6 +51,11 @@ model_list:
       model: groq/qwen/qwen3.8-27b
       api_key: os.environ/GROQ_API_KEY
 
+mcp_servers:
+  resume_mcp:
+    url: http://resume-mcp:8002/mcp
+    transport: http
+
 general_settings:
   master_key: os.environ/LITELLM_MASTER_KEY
 
