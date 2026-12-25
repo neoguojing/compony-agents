@@ -7,11 +7,12 @@ from deepagents import CompiledSubAgent
 from langchain_core.language_models import BaseChatModel
 from langgraph.types import Checkpointer
 
-from compony_agents.agents.dynamic import create_dynamic_subagent
+from compony_agents.agents.dynamic import create_send_fanout_subagent
 from compony_agents.domains.resume.parser import (
     create_resume_parser_graph,
     create_resume_parser_subagent,
 )
+from compony_agents.settings import get_settings
 
 
 def create_resume_subagents(
@@ -22,6 +23,7 @@ def create_resume_subagents(
     allowed_file_root: Path | None = None,
 ) -> list[CompiledSubAgent]:
     """Create the resume PDF workflow and bounded batch parser subagents."""
+    allowed_file_root = allowed_file_root or get_settings().resume_file_dir
     parser = create_resume_parser_subagent(
         model=model,
         checkpointer=checkpointer,
@@ -43,7 +45,7 @@ def create_resume_subagents(
             config={"configurable": {"thread_id": str(uuid4())}},
         )
 
-    batch_parser = create_dynamic_subagent(
+    batch_parser = create_send_fanout_subagent(
         name="resume_batch_parser",
         description=(
             "Parse a JSON array of PDF paths concurrently with bounded parallelism. "

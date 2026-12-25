@@ -1,7 +1,18 @@
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
 from fastapi.testclient import TestClient
 
-from compony_agents.api import app
+from compony_agents import api
 from compony_agents.settings import get_settings
+
+app = api.app
+
+
+@pytest.fixture(autouse=True)
+def disable_postgres_for_api_tests(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(get_settings(), "database_url", "")
 
 
 def test_agui_endpoint_is_registered() -> None:
@@ -35,3 +46,24 @@ def test_agui_endpoint_allows_configured_browser_origin() -> None:
 
     assert response.status_code == 200
     assert response.headers["access-control-allow-origin"] == "http://localhost:3000"
+
+
+def test_agents_endpoint_reports_enabled_domain_and_workflow_subagents(
+    monkeypatch,
+) -> None:
+    config_dir = Path(api.__file__).parent / "config"
+    monkeypatch.setattr(
+        api,
+        "get_settings",
+        lambda: SimpleNamespace(
+            module_config_dir=config_dir / "modules",
+            agent_config_dir=config_dir / "domains",
+            enabled_modules="*",
+        ),
+    )
+
+    [resume] = api.list_agents()["agents"]
+
+    assert resume["domain"] == "resume"
+    assert resume["subagents"] == ["resume_parser", "resume_batch_parser"]
+    assert "recruiter-memory" in resume["skills"]

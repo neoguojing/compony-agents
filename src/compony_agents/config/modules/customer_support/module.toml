@@ -1,7 +1,0 @@
-id = "customer_support"
-version = "1.0.0"
-description = "Customer support triage and policy assistance."
-enabled = true
-agent_domain = "customer_support"
-memory_enabled = true
-workflows = []

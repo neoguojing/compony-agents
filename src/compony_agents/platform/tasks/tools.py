@@ -23,7 +23,7 @@ def create_task_tools(
     *,
     max_attempts: int = 3,
 ) -> list[BaseTool]:
-    module_workflows = {module.id: set(module.workflows) for module in modules}
+    module_workflows = {module.id: set(module.background_workflows) for module in modules}
 
     def submit_background_task(
         module_id: str,

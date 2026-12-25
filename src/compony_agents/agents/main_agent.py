@@ -16,10 +16,12 @@ from compony_agents.agents.mcp import create_mcp_proxy_tool, load_mcp_server_con
 from compony_agents.agents.memory import create_memory_tools
 from compony_agents.agents.registry import load_agent
 from compony_agents.agents.runtime import create_domain_subagents
-from compony_agents.domains.resume.agent import create_resume_subagents
+from compony_agents.domains.registry import (
+    create_module_tools,
+    create_module_workflow_subagents,
+)
 from compony_agents.platform.persistence import get_postgres_resources
 from compony_agents.platform.registry import (
-    WORKFLOW_SUBAGENTS,
     ModuleManifest,
     discover_modules,
 )
@@ -80,7 +82,7 @@ def create_main_graph(
     )
     database_url = getattr(settings, "database_url", "")
     resources = get_postgres_resources(database_url) if database_url else None
-    if resources is not None and any(module.workflows for module in modules):
+    if resources is not None and any(module.background_workflows for module in modules):
         system_prompt += (
             "\nFor long-running work, submit an enabled workflow with submit_background_task "
             "and report its task id; use get_background_task to check its status rather than "
@@ -101,6 +103,7 @@ def create_main_graph(
         if not module.agent_domain:
             continue
         module_tool_list = selected_domain_tools.setdefault(module.agent_domain, [])
+        module_tool_list.extend(create_module_tools(module))
         if module.memory_enabled:
             module_tool_list.extend(create_memory_tools(module.id))
         for server_name, allowed_tools in module.mcp_tools.items():
@@ -111,27 +114,30 @@ def create_main_graph(
                     allowed_tools,
                 )
             )
+    workflow_subagents_by_domain: dict[str, list[CompiledSubAgent]] = {}
+    for module in modules:
+        if not module.workflows:
+            continue
+        if not module.agent_domain:
+            raise ValueError(f"Module {module.id!r} requires an agent domain for its workflows.")
+        workflow_subagents_by_domain[module.agent_domain] = create_module_workflow_subagents(
+            module.id,
+            module.workflows,
+            model=model,
+            checkpointer=(
+                checkpointer or (resources.checkpointer if resources is not None else None)
+            ),
+        )
+
     subagents = [
         *create_domain_subagents(
             config_dir=config_dir,
             tools_by_domain=selected_domain_tools,
+            subagents_by_domain=workflow_subagents_by_domain,
             enabled_domains=module_domains if modules else None,
         ),
         *(additional_subagents or []),
     ]
-    for module in modules:
-        if module.id == "resume" and module.workflows:
-            resume_subagents = create_resume_subagents(
-                model=model,
-                checkpointer=(
-                    checkpointer or (resources.checkpointer if resources is not None else None)
-                ),
-                allowed_file_root=getattr(settings, "resume_file_dir", None),
-            )
-            expected_names = {WORKFLOW_SUBAGENTS[workflow] for workflow in module.workflows}
-            subagents.extend(
-                subagent for subagent in resume_subagents if subagent["name"] in expected_names
-            )
     names = [subagent["name"] for subagent in subagents]
     if len(names) != len(set(names)):
         raise ValueError("Subagent names must be unique.")

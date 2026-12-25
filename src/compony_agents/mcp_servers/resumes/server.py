@@ -7,7 +7,7 @@ from typing import Any
 from mcp.server.fastmcp import FastMCP
 
 from compony_agents.domains.resume.models import ResumeCreate, ResumeUpdate
-from compony_agents.domains.resume.store import PostgresResumeStore
+from compony_agents.mcp_servers.resumes.store import PostgresResumeStore
 from compony_agents.settings import get_settings
 
 mcp = FastMCP(

@@ -1,4 +1,4 @@
-"""PostgreSQL persistence for resume records."""
+"""PostgreSQL persistence used by the resume MCP service."""
 
 import threading
 import uuid

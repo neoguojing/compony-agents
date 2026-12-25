@@ -50,6 +50,7 @@ def create_domain_agent(
     *,
     config_dir: Path | None = None,
     tools: Sequence[BaseTool | Callable | dict[str, Any]] | None = None,
+    additional_subagents: Sequence[SubAgent | CompiledSubAgent] | None = None,
     middleware: Sequence[AgentMiddleware] | None = None,
     checkpointer: Checkpointer | None = None,
 ):
@@ -60,7 +61,7 @@ def create_domain_agent(
         api_key=settings.litellm_master_key,
         base_url=settings.openai_base_url,
     )
-    subagents: list[SubAgent] = []
+    subagents: list[SubAgent | CompiledSubAgent] = []
     for instruction_file in sorted(definition.directory.glob("subagents/*/agent.md")):
         name = instruction_file.parent.name
         subagents.append(
@@ -70,6 +71,7 @@ def create_domain_agent(
                 "system_prompt": instruction_file.read_text(encoding="utf-8"),
             }
         )
+    subagents.extend(additional_subagents or [])
 
     skills = [f"/skills/{name}/" for name in definition.skills]
     memory_file = settings.agent_memory_dir / domain / "AGENTS.md"
@@ -90,6 +92,7 @@ def create_domain_subagents(
     *,
     config_dir: Path | None = None,
     tools_by_domain: Mapping[str, Sequence[BaseTool | Callable | dict[str, Any]]] | None = None,
+    subagents_by_domain: Mapping[str, Sequence[SubAgent | CompiledSubAgent]] | None = None,
     enabled_domains: Sequence[str] | None = None,
 ) -> list[CompiledSubAgent]:
     """Build isolated, dynamically discovered domain agents for a supervisor."""
@@ -109,7 +112,9 @@ def create_domain_subagents(
             definition for definition in definitions if definition.domain in selected_domains
         ]
     available_domains = {definition.domain for definition in definitions}
-    unknown_domains = set(tools_by_domain or {}) - available_domains
+    unknown_domains = (set(tools_by_domain or {}) | set(subagents_by_domain or {})) - (
+        available_domains
+    )
     if unknown_domains:
         raise LookupError(
             f"No agent configuration found for domain(s): {', '.join(sorted(unknown_domains))}"
@@ -121,6 +126,7 @@ def create_domain_subagents(
             definition.domain,
             config_dir=root,
             tools=(tools_by_domain or {}).get(definition.domain),
+            additional_subagents=(subagents_by_domain or {}).get(definition.domain),
         )
         subagents.append(
             {

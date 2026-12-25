@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from compony_agents.agents.dynamic import create_dynamic_subagent
+from compony_agents.agents.dynamic import create_send_fanout_subagent
 from compony_agents.agents.memory import create_memory_tools
 from compony_agents.platform.registry import WORKFLOW_MODULES, ModuleManifest, discover_modules
 from compony_agents.platform.tasks.tools import create_task_tools
@@ -26,12 +26,33 @@ workflows = ["resume.unknown"]
         encoding="utf-8",
     )
 
-    with pytest.raises(LookupError, match="has no registered worker"):
+    with pytest.raises(LookupError, match="has no registered domain workflow subagent"):
         discover_modules(tmp_path)
 
 
+def test_module_registry_allows_sync_workflow_without_background_worker(
+    tmp_path: Path,
+) -> None:
+    module_dir = tmp_path / "resume"
+    module_dir.mkdir()
+    (module_dir / "module.toml").write_text(
+        """
+id = "resume"
+version = "1.0"
+description = "Resume module"
+workflows = ["resume.pdf_parse"]
+""",
+        encoding="utf-8",
+    )
+
+    [module] = discover_modules(tmp_path)
+
+    assert module.workflows == ["resume.pdf_parse"]
+    assert module.background_workflows == []
+
+
 @pytest.mark.asyncio
-async def test_dynamic_subagent_bounds_concurrency_and_reports_item_failures() -> None:
+async def test_send_fanout_subagent_bounds_concurrency_and_reports_item_failures() -> None:
     active = 0
     max_active = 0
     lock = asyncio.Lock()
@@ -50,7 +71,7 @@ async def test_dynamic_subagent_bounds_concurrency_and_reports_item_failures() -
             async with lock:
                 active -= 1
 
-    subagent = create_dynamic_subagent(
+    subagent = create_send_fanout_subagent(
         name="batch",
         description="batch test",
         processor=process,
@@ -70,8 +91,8 @@ async def test_dynamic_subagent_bounds_concurrency_and_reports_item_failures() -
 
 
 @pytest.mark.asyncio
-async def test_dynamic_subagent_rejects_batches_over_limit() -> None:
-    subagent = create_dynamic_subagent(
+async def test_send_fanout_subagent_rejects_batches_over_limit() -> None:
+    subagent = create_send_fanout_subagent(
         name="batch",
         description="batch test",
         processor=lambda item: item,
@@ -89,7 +110,7 @@ def test_memory_and_task_tools_hide_runtime_from_model_schema() -> None:
         id="resume",
         version="1.0",
         description="Resume module",
-        workflows=["resume.pdf_parse"],
+        background_workflows=["resume.pdf_parse"],
     )
     tools = [*create_memory_tools("resume"), *create_task_tools(None, [module])]  # type: ignore[arg-type]
 
@@ -103,7 +124,7 @@ def test_worker_registers_each_allowlisted_workflow(monkeypatch: pytest.MonkeyPa
             return self
 
     monkeypatch.setattr(
-        "compony_agents.workers.async_tasks.get_settings",
+        "compony_agents.domains.resume.tasks.get_settings",
         lambda: SimpleNamespace(resume_file_dir=None),
     )
 

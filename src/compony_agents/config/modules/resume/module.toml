@@ -5,6 +5,7 @@ enabled = true
 agent_domain = "resume"
 memory_enabled = true
 workflows = ["resume.pdf_parse", "resume.batch_parse"]
+background_workflows = ["resume.pdf_parse", "resume.batch_parse"]
 
 [mcp_tools]
 resume = [

@@ -10,6 +10,10 @@ WORKFLOW_MODULES = {
     "resume.pdf_parse": "resume",
     "resume.batch_parse": "resume",
 }
+WORKFLOW_SUBAGENT_MODULES = {
+    "resume.pdf_parse": "resume",
+    "resume.batch_parse": "resume",
+}
 WORKFLOW_SUBAGENTS = {
     "resume.pdf_parse": "resume_parser",
     "resume.batch_parse": "resume_batch_parser",
@@ -28,6 +32,7 @@ class ModuleManifest(BaseModel):
     agent_domain: str | None = None
     memory_enabled: bool = True
     workflows: list[str] = Field(default_factory=list)
+    background_workflows: list[str] = Field(default_factory=list)
     mcp_tools: dict[str, list[str]] = Field(default_factory=dict)
 
     @model_validator(mode="after")
@@ -82,10 +87,22 @@ def discover_modules(
 def _validate_module_workflows(modules: list[ModuleManifest]) -> None:
     for module in modules:
         for workflow_id in module.workflows:
+            registered_module = WORKFLOW_SUBAGENT_MODULES.get(workflow_id)
+            if registered_module is None:
+                raise LookupError(
+                    f"Workflow {workflow_id!r} has no registered domain workflow subagent."
+                )
+            if registered_module != module.id:
+                raise ValueError(
+                    f"Workflow {workflow_id!r} is registered for module "
+                    f"{registered_module!r}, not {module.id!r}."
+                )
+        for workflow_id in module.background_workflows:
             registered_module = WORKFLOW_MODULES.get(workflow_id)
             if registered_module is None:
                 raise LookupError(
-                    f"Workflow {workflow_id!r} in module {module.id!r} has no registered worker."
+                    f"Background workflow {workflow_id!r} in module {module.id!r} "
+                    "has no registered worker."
                 )
             if registered_module != module.id:
                 raise ValueError(

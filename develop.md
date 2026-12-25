@@ -1,170 +1,102 @@
-# 本地开发、镜像启动与 CI 指南
+# 开发、运行与测试
 
-本文覆盖本地 Python 开发、Docker Compose 启动，以及兼容客户端通过 AG-UI 接入的方式。所有命令均从仓库根目录运行。
+本文是开发操作指南：配置、启动方式、AG-UI smoke test 和验证命令。以下命令均从仓库根目录运行。项目组件关系见[系统架构](./docs/architecture.md)，新增业务领域见[新增 Domain 指南](./docs/adding-domain.md)。
 
-**建议路径：**只改 Agent 或 API 时，按第 3 节本机启动；需要 PostgreSQL、后台 Worker、简历 MCP 或端到端简历解析时，按第 4 节启动 Compose 全栈。目录和组件关系见[架构文档](./docs/architecture.md)。
+## 环境准备
 
-## 1. 前置条件
-
-- Python 3.11 或更高版本
-- [uv](https://docs.astral.sh/uv/)
-- Docker Engine 和 Docker Compose v2（使用项目 LiteLLM 或启动全栈 Compose 时；若已有可访问的 LiteLLM endpoint 则可不安装）
-- 宿主机 Ollama/vLLM，或所选云端模型 provider 的 API key（仅实际运行对应模型请求时需要）
-
-检查工具：
-
-```bash
-python3 --version
-uv --version
-docker compose version
-```
-
-## 2. 环境变量
-
-先创建本地配置文件：
+需要 Python 3.11+、[uv](https://docs.astral.sh/uv/)；Docker Engine 和 Compose v2 用于运行项目 LiteLLM 或全栈服务。模型请求还需要可访问的 Ollama/vLLM，或已配置凭据的云端 provider。
 
 ```bash
 cp .env.example .env
+make install
 ```
 
-按需编辑 `.env`。`.env` 已加入 Git 忽略规则，不要提交密钥。
+Makefile 使用 uv 管理仓库根目录下的 `.venv`。`make install` 会同步锁定的开发依赖；`make run`、`make test` 等目标会自动确保依赖已同步。不要提交 `.env`、密钥或简历文件。
 
-| 变量 | 必需性 | 默认值/说明 |
-| --- | --- | --- |
-| `OPENAI_API_KEY` | 当前未使用 | 示例 LiteLLM 模型列表未定义 OpenAI 上游模型；新增该 provider 路由时再配置。 |
-| `LITELLM_MASTER_KEY` | 必需，建议修改 | LiteLLM Proxy 的访问密钥；应用作为 LiteLLM client 时也使用此值。两处必须一致。不要设置弱密钥豁免变量。 |
-| `OPENAI_MODEL` | 可选 | 默认 `qwen-27b`；必须与 `config/litellm/config.yaml` 中的 `model_name` 相符。 |
-| `OPENAI_BASE_URL` | 本机源码运行使用 | 默认 `http://localhost:4000/v1`，供主机上的应用连接本机 LiteLLM。 |
-| `LITELLM_BASE_URL` | Compose 应用使用 | 默认 `http://litellm:4000/v1`，这是 Compose 网络内的 LiteLLM 地址，不要改成容器内的 `localhost`。 |
-| `OLLAMA_API_BASE` | 默认 `http://host.docker.internal:11434` | 容器中的 LiteLLM 访问宿主机 Ollama 的地址。宿主机服务不能写成 `127.0.0.1`。 |
-| `VLLM_API_BASE` | 默认 `http://host.docker.internal:8100/v1` | 容器中的 LiteLLM 访问宿主机 vLLM 的 OpenAI-compatible API 地址。 |
-| `VLLM_API_KEY` | 可选 | 默认 `EMPTY`，适用于未启用鉴权的 vLLM；启用鉴权后填真实 key。 |
-| `OPENROUTER_API_KEY` / `GEMINI_API_KEY` / `GROQ_API_KEY` | 可选 | 分别供 `openrouter-free`、`gemini`、`groq` 模型别名使用。 |
-| `HF_HUB_OFFLINE` / `TRANSFORMERS_OFFLINE` | 可选 | 默认 `1`，沿用本地模型离线运行设置。 |
-| `LITELLM_HTTP_PROXY` / `LITELLM_HTTPS_PROXY` | 可选 | LiteLLM 容器访问外网所用代理。代理运行在宿主机时写 `http://host.docker.internal:<port>`，不能写 `127.0.0.1`。使用独立变量以避免误传主机 shell 中指向 `127.0.0.1` 的代理设置。 |
-| `LITELLM_NO_PROXY` | 可选 | 默认包含 `host.docker.internal`、本地服务名和 RFC1918 子网，确保访问 Ollama/vLLM 时不走外网代理。 |
-| `AGUI_AGENT_DOMAIN` | 可选 | 默认 `customer_support`；必须对应包内 `config/domains/<domain>/agent.md`，作为主 Agent 的优先领域提示，不限制其他领域委派。 |
-| `AGUI_API_KEY` | 本地可选，部署建议配置 | 设置后 `/agent` 需要 `Authorization: Bearer <key>`。该 key 与 LiteLLM key 用途不同。 |
-| `AGUI_ALLOWED_ORIGINS` | 浏览器直连时配置 | 允许访问 Agent API 的网页 origin，多个值以逗号分隔；默认 `http://localhost:3000`。 |
-| `APP_PORT` / `LITELLM_PORT` | 可选 | 宿主机端口，默认分别为 `8000`、`4000`。 |
-| `PYTHON_BASE_IMAGE` | 可选 | `app` 和 `resume-mcp` 的 Python 基础镜像；默认用 AWS Public ECR 的 Docker Official Python 镜像，避免某些 Linux 主机访问 Docker Hub IPv6 超时。可按环境替换为可达的内部镜像。 |
-| `LITELLM_IMAGE` | 可选 | LiteLLM 基础镜像，默认 `ghcr.io/berriai/litellm:main-latest`。 |
-| `AGENT_CONFIG_DIR` | 可选 | 默认使用 Python 包内的 `config/domains/`；仅在需要覆盖领域 Agent 配置时设置自定义目录。 |
-| `AGENT_MEMORY_DIR` | 可选 | 本机默认 `.agent-memory/`；Compose 设置为 `/var/lib/compony-agents/memory` 并挂载命名 volume。memory 数据不会放进安装包。 |
-| `MCP_CONFIG_PATH` | 可选 | 默认使用 Python 包内的 `config/mcp/servers.toml`；仅在需要覆盖 MCP server 定义时设置。 |
-| `RESUME_MCP_URL` | 可选 | 简历 MCP 的 LiteLLM 代理 endpoint；本机默认 `http://localhost:4000/resume_mcp/mcp`，Compose app/worker 使用 `http://litellm:4000/resume_mcp/mcp`。 |
-| `RESUME_DATABASE_URL` | 可选 | PostgreSQL DSN；本机默认连接 `localhost:5432`，Compose 中连接仅内网可达的 `postgres:5432`。生产环境使用 secret 注入。 |
-| `DATABASE_URL` | 本机可选，Compose 自动设置 | 本机快速开始留空，使用进程内 checkpoint/store，重启后不保留 state，且不能运行持久任务 Worker；配置 PostgreSQL DSN 后启用持久化。Compose 自动连接私有 PostgreSQL。 |
-| `ENABLED_MODULES` | 可选 | 以逗号分隔的启用模块 ID，默认 `*`；模块 manifest 位于 `src/compony_agents/config/modules/`。 |
-| `RESUME_HOST_FILE_DIR` | Compose 简历解析 | 宿主机简历 PDF 目录，默认 `./data/resumes`；app/worker 只读挂载，并只接受该目录内的文件。 |
-| `ASYNC_TASK_POLL_SECONDS` / `ASYNC_TASK_LEASE_SECONDS` / `ASYNC_TASK_MAX_ATTEMPTS` | 可选 | 后台 workflow Worker 轮询间隔、lease 和最大尝试次数。 |
-| `POSTGRES_DB` / `POSTGRES_USER` / `POSTGRES_PASSWORD` | Compose 简历数据库 | PostgreSQL 初始化配置；示例默认值只用于本地开发，部署环境必须覆盖密码。 |
-| `LOG_LEVEL` | 当前无需设置 | 示例配置中的预留项；当前应用尚未据此设置日志级别。 |
+### 常用配置
 
-请求失败时，先确认 `LITELLM_MASTER_KEY` 在 app 和 LiteLLM 两端一致、`OPENAI_MODEL` 存在于 LiteLLM `model_list`，再按 provider 检查模型服务或对应 key。默认 `qwen-27b` 需要宿主机 Ollama 正在运行且已下载该模型；只有云端 provider 才需要相应云端 key。
+`.env.example` 是全部环境变量和默认值的来源。通常只需关注以下几组：
 
-## 3. 本机 Python 开发
+| 配置 | 用途 |
+| --- | --- |
+| `OPENAI_MODEL`、`OPENAI_BASE_URL`、`LITELLM_MASTER_KEY` | 模型路由名、LiteLLM endpoint 和应用访问 LiteLLM 的 key；本机 Python 默认连接 `localhost:4000`。 |
+| `OLLAMA_API_BASE`、`VLLM_API_BASE`、`*_API_KEY` | LiteLLM 的模型 provider 地址和可选云端凭据；容器访问宿主机服务默认使用 `host.docker.internal`。 |
+| `ENABLED_MODULES`、`AGUI_AGENT_DOMAIN` | 启用的业务模块和主 Agent 优先提示的领域；默认启用模块 manifest 中标记为 enabled 的模块，并以 resume 为优先领域。 |
+| `AGUI_API_KEY`、`AGUI_ALLOWED_ORIGINS` | 可选 API Bearer token 和浏览器 CORS origin。 |
+| `AGENT_CONFIG_DIR`、`MODULE_CONFIG_DIR`、`MCP_CONFIG_PATH` | 本机 Python 运行时的可选配置目录覆盖；Compose 使用镜像内默认配置，覆盖时还需为服务配置挂载。 |
+| `DATABASE_URL`、`RESUME_DATABASE_URL`、`POSTGRES_USER`、`POSTGRES_PASSWORD` | 分别连接 `agent_platform`（Agent checkpoint/store/后台队列）和 `resumes`（简历 MCP 业务数据）；用户名默认 `admin`，本地开发密码默认 `123456`。本机默认使用 `localhost:5432`；Compose 使用内部 `postgres` 服务地址。 |
+| `RESUME_MCP_URL`、`RESUME_FILE_DIR`、`RESUME_HOST_FILE_DIR` | MCP endpoint、本机简历允许读取的目录和 Compose 宿主机 PDF 目录；Compose 使用内部 MCP endpoint 和只读文件挂载。 |
+| `AGENT_MEMORY_DIR`、`ASYNC_TASK_*` | 本机 memory 资源目录，以及后台 Worker 的轮询间隔、租约和最大尝试次数。 |
+| `APP_PORT`、`LITELLM_PORT` | Compose 映射到宿主机的 API/LiteLLM 端口，默认 `8000`/`4000`。 |
 
-Makefile 使用 uv 在仓库根目录创建和同步 `.venv`，无需手动创建虚拟环境：
+本机 API 连接 LiteLLM 的默认地址是 `OPENAI_BASE_URL=http://localhost:4000/v1`；Compose 中 app/worker 使用服务名访问 LiteLLM，配置由 `compose.yaml` 覆盖为容器网络地址。默认 LiteLLM model alias 是 `qwen-27b`，需确保 Ollama/vLLM 服务及 `config/litellm/config.yaml` 中的路由匹配。云端模型还需设置对应 provider key。
+
+## 本机运行 API
+
+本机源码运行需要 PostgreSQL 和 LiteLLM。示例配置使用 `localhost:5432`；Compose 内的 PostgreSQL 不向宿主机发布端口，因此用一个 loopback-only 容器提供本机数据库：
 
 ```bash
-make venv
-make check
+docker run --name compony-agents-dev-postgres -d \
+  -p 127.0.0.1:5432:5432 \
+  -e POSTGRES_DB=resumes \
+  -e POSTGRES_USER=admin \
+  -e POSTGRES_PASSWORD=123456 \
+  -v compony-agents-dev-postgres-data:/var/lib/postgresql/data \
+  -v "$PWD/docker/postgres/init/01-create-agent-platform.sql:/docker-entrypoint-initdb.d/01-create-agent-platform.sql:ro" \
+  postgres:17-alpine
 ```
 
-`make test`、`make lint`、`make run` 和 `make run-resume-mcp` 也会自动确保开发依赖已同步。常用环境管理命令：
+等待 PostgreSQL 启动，并确认两个数据库都已创建：
 
 ```bash
-make shell                         # 进入使用 .venv 的 shell
-make clean-venv && make venv PYTHON=python3.12  # 更换解释器并重建环境
-make clean-venv && make venv        # 删除并重建 .venv
+docker exec compony-agents-dev-postgres pg_isready -U admin -d resumes
+docker exec compony-agents-dev-postgres pg_isready -U admin -d agent_platform
 ```
 
-### 本机运行 API
-
-主机上的应用默认连接 `http://localhost:4000/v1`。先在 Docker 中单独启动 LiteLLM，再在主机运行应用：
+两条命令都应返回 accepting connections，再启动 LiteLLM 和 API：
 
 ```bash
 docker compose up -d --build litellm
 make run
 ```
 
-本机 API 快速开始不需要 PostgreSQL 或简历 MCP。若 `DATABASE_URL` 留空，Agent checkpoint 和 memory store 使用进程内后端；长任务 Worker 需要 PostgreSQL。要在本机运行简历解析，还需额外启动 PostgreSQL 和简历 MCP。可用下面的 loopback-only PostgreSQL 容器作为本地开发依赖（卷会保留数据）：
+`pg_isready` 对两个数据库都返回 accepting connections 后再启动 API。初始化脚本和 `POSTGRES_USER=admin` 只对新建数据 volume 生效；旧 volume 保留首次初始化时的账号和密码。若要复用旧 volume，先将 `.env` 中 `POSTGRES_USER` 及两个 DSN 的用户名/密码改为该 volume 实际使用的凭据。以前的默认账号是 `resume`。旧 volume 尚无 `agent_platform` 时，可用原账号创建：
 
 ```bash
-docker run --name compony-agents-dev-postgres -d \
-  --restart unless-stopped \
-  -p 127.0.0.1:5432:5432 \
-  -e POSTGRES_DB=resumes \
-  -e POSTGRES_USER=resume \
-  -e POSTGRES_PASSWORD=local-resume-password \
-  -v compony-agents-dev-postgres-data:/var/lib/postgresql/data \
-  postgres:17-alpine
+docker exec compony-agents-dev-postgres \
+  psql -U resume -d resumes -c 'CREATE DATABASE agent_platform OWNER resume;'
 ```
 
-等待数据库就绪（`docker exec compony-agents-dev-postgres pg_isready -U resume -d resumes` 返回 accepting connections）。示例 `.env` 中的 `RESUME_DATABASE_URL` 已指向该数据库；若更改了密码，需同步更新此 DSN。若还需要本机 API 的持久化 state 和后台任务，将 `DATABASE_URL` 设为 `postgresql://resume:local-resume-password@localhost:5432/resumes`，再启动 LiteLLM 代理和简历 MCP 服务：
+若使用旧版 Compose volume，将命令中的 `docker exec compony-agents-dev-postgres` 替换为 `docker compose exec postgres`。只在确认 `agent_platform` 尚不存在时创建；自定义过用户名的数据库需替换为实际账号。若要保留旧版写入 `resumes` 的 checkpoint、Store 或任务数据，还需另行迁移这些平台表；简历记录仍留在 `resumes`。示例容器使用 loopback 端口和本地开发密码；不要将此密码用于共享或部署环境。容器停止/启动可使用 `docker stop compony-agents-dev-postgres` / `docker start compony-agents-dev-postgres`。
+
+服务地址为 `http://localhost:8000`；另开终端检查服务和模块发现：
 
 ```bash
-docker compose up -d --build litellm resume-mcp
+curl -fsS http://localhost:8000/healthz
+curl -fsS http://localhost:8000/modules
+curl -fsS http://localhost:8000/agents
 ```
 
-停止/重启本机数据库容器可分别使用 `docker stop compony-agents-dev-postgres` 和 `docker start compony-agents-dev-postgres`。以上 Compose 命令会按依赖启动项目 PostgreSQL 和简历 MCP；本机运行的应用仍需通过 LiteLLM 访问 MCP。Compose 自带的 PostgreSQL 不发布宿主机端口，不能直接供主机上的 Python 服务访问；使用全栈 Compose 时不需要单独启动数据库或 MCP 服务。
+`/healthz` 只确认 API 存活，不会验证模型或数据库。`DATABASE_URL` 默认启用 PostgreSQL checkpoint/store 和持久任务；仅在显式清空该变量时，checkpoint/store 才回退到进程内实现，重启后不保留。完整简历解析和检索还需要 resume MCP，可使用下节的全栈 Compose。
 
-LiteLLM 本地地址为 `http://localhost:4000`，Agent API 为 `http://localhost:8000`，简历 MCP 代理 endpoint 为 `http://localhost:4000/resume_mcp/mcp`。MCP 请求会使用 `LITELLM_MASTER_KEY` 作为 `x-litellm-api-key`。默认模型为宿主机 Ollama 中的 `qwen3.8:27b`；容器访问宿主机使用 `host.docker.internal` 地址。关闭本地 LiteLLM：
+## 全栈简历流程
 
-```bash
-docker compose stop litellm
-```
-
-## 4. 本地 Docker 镜像全栈启动
-
-本项目的 Compose 构建并启动 Agent API、Worker、简历 MCP、PostgreSQL 和 LiteLLM：
+全栈 Compose 启动 Agent API、Worker、resume MCP、PostgreSQL 和 LiteLLM。首次创建 PostgreSQL volume 时，初始化脚本会创建 `agent_platform`；`POSTGRES_DB`（默认 `resumes`）承载简历业务数据。两个库使用同一 PostgreSQL 实例和凭据。旧版 Compose volume 不会自动执行初始化脚本，启动 app 前按本节前述说明补建 `agent_platform`；原有平台表不会自动迁移。`POSTGRES_PASSWORD` 默认是仅供本地开发的 `123456`；共享或部署环境必须设置强密码。默认简历输入目录是 `./data/resumes`，通过 `RESUME_HOST_FILE_DIR` 可更换。把 PDF 放入该目录后，Agent/Worker 仅以只读方式访问。
 
 ```bash
-cp .env.example .env       # 已有 .env 时跳过
-# 编辑 .env，为 LITELLM_MASTER_KEY 设置私有值，并确认宿主机 Ollama/vLLM 地址可从容器访问
 docker compose config --quiet
 docker compose up --build -d
 docker compose ps
 ```
 
-默认启动的服务：
-
-| 服务 | 本机地址 | 用途 |
-| --- | --- | --- |
-| `app` | `http://localhost:8000` | FastAPI、主 Agent 和 AG-UI endpoint |
-| `resume-mcp` | LiteLLM 上游 `http://resume-mcp:8002/mcp` | 私有简历 CRUD MCP；仅 LiteLLM 经内部网络访问，不映射宿主机端口 |
-| `worker` | 无宿主机端口 | PostgreSQL 持久化后台任务；启动时等待 app 健康检查通过 |
-| `postgres` | 仅内部网络 `postgres:5432` | 简历、Agent checkpoint/store 和任务队列数据库；不发布宿主机端口，数据保存在 `resume-postgres-data` volume |
-| `litellm` | `http://localhost:4000` | 模型 Proxy |
-
-所有启用的服务都进入 `healthy` 后，可做基础 smoke test：
+等待服务健康后验证 API：
 
 ```bash
 curl -fsS http://localhost:8000/healthz
 curl -fsS http://localhost:8000/agents
 ```
 
-若配置了 `AGUI_API_KEY`，AG-UI 请求需增加 `-H "Authorization: Bearer <AGUI_API_KEY>"`。
-
-查看运行状态和日志：
-
-```bash
-docker compose ps
-docker compose logs -f app worker resume-mcp litellm
-```
-
-停止服务但保留 Agent memory volume：
-
-```bash
-docker compose down
-```
-
-`docker compose down -v` 会删除 Compose 管理的 memory volume，仅在确定要清除持久化数据时使用。
-
-### 端到端 AG-UI 请求
-
-`/agent` 接收 AG-UI `RunAgentInput` 并通过 SSE 返回标准事件。配置了 `AGUI_API_KEY` 时，请求必须带对应 Bearer token：
+`/agent` 接受 AG-UI `RunAgentInput`，以 SSE 返回事件。以下请求可用于 smoke test；配置了 `AGUI_API_KEY` 时保留 Authorization header 并替换占位值，未配置时可删除该 header：
 
 ```bash
 curl -N http://localhost:8000/agent \
@@ -174,44 +106,50 @@ curl -N http://localhost:8000/agent \
   --data '{
     "threadId": "local-thread-1",
     "runId": "local-run-1",
-    "messages": [
-      {"id": "user-1", "role": "user", "content": "你好"}
-    ],
+    "messages": [{"id": "user-1", "role": "user", "content": "你好"}],
     "tools": [],
     "context": []
   }'
 ```
 
-未设置 `AGUI_API_KEY` 时，本地开发可以省略 `Authorization` header。默认 `qwen-27b` 需要 Ollama 正在运行并已下载 `qwen3.8:27b`；若切换至云端别名，则需填写对应 provider 的有效 API key。健康检查只验证服务存活，不会验证模型推理。
+真实简历处理请求还需模型可用，并在 Agent 指令中传入已挂载目录下的 PDF 路径。服务职责和解析/检索数据流见[架构文档](./docs/architecture.md)。
 
-## 5. AG-UI 客户端接入
+常用运维命令：
 
-兼容 AG-UI 的客户端应使用：
+```bash
+docker compose logs -f app worker resume-mcp litellm
+docker compose down
+```
 
-| 客户端运行位置 | Agent endpoint |
-| --- | --- |
-| 与 API 同一宿主机 | `http://localhost:8000/agent` |
-| 同一 Docker Compose network 的另一个服务 | `http://app:8000/agent` |
-| 其他主机、集群或浏览器 | 配置该环境可访问的 Agent API URL，例如 `https://agents.example.com/agent` |
+`docker compose down` 保留数据库和 memory volumes。`docker compose down -v` 会删除持久化数据，仅在确定需要清空本地数据时使用。Compose 的 PostgreSQL 不向宿主机发布端口。
 
-浏览器跨域访问时，将客户端网页 origin 加入 `AGUI_ALLOWED_ORIGINS` 并重启 `app`。若配置了 `AGUI_API_KEY`，客户端对 `/agent` 发送 Bearer token；OPTIONS 预检请求不需要 token。
+## 测试与构建
 
-## 6. 项目开发与持续集成
+```bash
+make check       # Ruff lint、格式检查、pytest
+make test        # pytest
+make lint        # Ruff lint 和格式检查
+make build       # 构建 wheel 和 sdist
+```
 
-推荐日常开发循环：
+默认测试不依赖真实模型。PostgreSQL 集成测试通过 `RESUME_TEST_DATABASE_URL` 启用；未设置时相应测试会跳过。请使用独立测试数据库，不要指向有用数据的实例。
 
-1. 在 `src/compony_agents/config/domains/<domain>/` 添加领域指令、子 Agent 和技能；领域 Python 工具放在 `src/compony_agents/domains/<domain>/`。
-2. 新增配置项时同步修改 `src/compony_agents/settings.py` 和 `.env.example`；不要提交密钥或真实 memory。
-3. 业务工具通过主 Agent 构造函数显式注入；LiteLLM 上游 MCP server 在 `config/litellm/config.yaml` 配置，客户端 endpoint/header 在 `src/compony_agents/config/mcp/servers.toml` 配置。新增独立 MCP server 时在 `src/compony_agents/mcp_servers/<service>/` 建立服务包，并同步添加服务专属 Dockerfile/Compose 配置；领域业务逻辑放在 `domains/`。简历 CRUD 经 LiteLLM 代理到内部 `resume-mcp` 和 PostgreSQL。MCP 是可选工具协议，不是主 Agent runtime。
-4. 在 `tests/` 添加不依赖真实模型/MCP server 的测试。
-5. 本地运行 `make check`；若改了依赖，运行 `uv lock` 并提交更新后的 `uv.lock`。
-6. 如改了 Docker/Compose，运行 `docker compose config --quiet` 和 `docker compose build app worker resume-mcp litellm`。
-7. 提交 Pull Request；GitHub Actions 会执行锁文件同步、Ruff、pytest 和 Python package build。
+改动 Compose/Docker 配置后，至少运行：
 
-CI 使用 `uv sync --locked`，如果 `pyproject.toml` 与 `uv.lock` 不一致，流水线会失败。不要在 CI 中使用未锁定的依赖更新来掩盖锁文件缺失。
+```bash
+docker compose config --quiet
+make docker-build
+```
 
-## 7. 当前本地验证记录
+CI 使用 `uv sync --locked`，并运行 Ruff、pytest 和 Python package build。依赖清单有变更时同步更新并提交 `uv.lock`；CI 不会自动修复锁文件不一致。
 
-`make check` 执行 Ruff、格式检查和 pytest。Compose 文件可用 `docker compose config --quiet` 检查；部署前还应构建本次涉及的服务镜像并验证其健康检查。
+## 本机单独运行服务
 
-该 smoke test 不会消耗模型 API，也不能证明 Ollama/vLLM 可达或云端 key 有效；真实模型调用需按第 2 节配置模型服务/凭据并按第 4 节发送 AG-UI 请求。
+一般开发使用本机 API 或全栈 Compose 即可。若需单独调试服务，可在准备好对应数据库和环境变量后运行：
+
+```bash
+make run-resume-mcp
+make run-worker
+```
+
+`resume-mcp` 需要 `RESUME_DATABASE_URL`；Worker 需要 PostgreSQL `DATABASE_URL`，并依赖 LiteLLM/MCP endpoint。两个进程都不是本机 API 快速启动的必需项。

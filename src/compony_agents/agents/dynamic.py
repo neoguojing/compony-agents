@@ -20,7 +20,7 @@ class DynamicBatchState(TypedDict):
     item: NotRequired[Any]
 
 
-def create_dynamic_subagent(
+def create_send_fanout_subagent(
     *,
     name: str,
     description: str,
@@ -29,7 +29,7 @@ def create_dynamic_subagent(
     max_items: int = 100,
     checkpointer: Checkpointer | None = None,
 ) -> CompiledSubAgent:
-    """Build a bounded Send-based fan-out subagent with per-item error reporting."""
+    """Build a custom bounded LangGraph Send fan-out subagent with per-item outcomes."""
     if max_concurrency < 1:
         raise ValueError("max_concurrency must be at least 1.")
     if max_items < 1:
