@@ -1,6 +1,9 @@
+<<<<<<< HEAD
 from pathlib import Path
 from types import SimpleNamespace
 
+=======
+>>>>>>> 056a68643c0e639af2b25e44de24167af15b529f
 import pytest
 from fastapi.testclient import TestClient
 
@@ -12,6 +15,12 @@ app = api.app
 
 @pytest.fixture(autouse=True)
 def disable_postgres_for_api_tests(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(get_settings(), "database_url", "")
+
+
+@pytest.fixture(autouse=True)
+def _in_process_persistence(monkeypatch: pytest.MonkeyPatch) -> None:
+    # 空 DATABASE_URL 走进程内 checkpoint/store，令端点装配测试不依赖 PostgreSQL。
     monkeypatch.setattr(get_settings(), "database_url", "")
 
 

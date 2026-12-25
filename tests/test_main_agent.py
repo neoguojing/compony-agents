@@ -21,9 +21,15 @@ def test_create_domain_subagents_isolates_tools_and_loads_agent_context(
         "Handles invoice and billing questions.", encoding="utf-8"
     )
     (skills_dir / "SKILL.md").write_text("Review invoice details.", encoding="utf-8")
+<<<<<<< HEAD
     support_dir = config_dir / "shipping"
     support_dir.mkdir()
     (support_dir / "agent.md").write_text("Handles customer requests.", encoding="utf-8")
+=======
+    warehouse_dir = config_dir / "warehouse"
+    warehouse_dir.mkdir()
+    (warehouse_dir / "agent.md").write_text("Handles warehouse requests.", encoding="utf-8")
+>>>>>>> 056a68643c0e639af2b25e44de24167af15b529f
 
     memory_dir = tmp_path / "memory"
     memory_file = memory_dir / "billing" / "AGENTS.md"
@@ -61,10 +67,16 @@ def test_create_domain_subagents_isolates_tools_and_loads_agent_context(
     billing = next(agent for agent in subagents if agent["name"] == "billing")
     result = billing["runnable"].invoke({"messages": [{"role": "user", "content": "Review this"}]})
 
+<<<<<<< HEAD
     assert {agent["name"] for agent in subagents} == {"billing", "shipping"}
     assert billing["description"] == "Handles invoice and billing questions."
     assert received_tools == {"billing": billing_tools, "shipping": None}
     assert received_subagents == {"billing": [resume_parser], "shipping": None}
+=======
+    assert {agent["name"] for agent in subagents} == {"billing", "warehouse"}
+    assert billing["description"] == "Handles invoice and billing questions."
+    assert received_tools == {"billing": billing_tools, "warehouse": None}
+>>>>>>> 056a68643c0e639af2b25e44de24167af15b529f
     assert result["files"]["/skills/invoice_review/SKILL.md"]["content"] == (
         "Review invoice details."
     )
@@ -217,7 +229,11 @@ def test_create_main_graph_falls_back_to_an_enabled_domain(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     settings = SimpleNamespace(
+<<<<<<< HEAD
         agui_agent_domain="other_domain",
+=======
+        agui_agent_domain="legacy_support",
+>>>>>>> 056a68643c0e639af2b25e44de24167af15b529f
         agent_config_dir=tmp_path,
         litellm_master_key="test-key",
         openai_base_url="http://localhost/v1",

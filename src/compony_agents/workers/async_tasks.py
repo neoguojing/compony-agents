@@ -99,7 +99,10 @@ def _create_workflow_handlers(
 async def main() -> None:
     settings = get_settings()
     if not settings.database_url:
-        raise RuntimeError("DATABASE_URL is required to run the async task worker.")
+        raise RuntimeError(
+            "DATABASE_URL is required to run the async task worker; "
+            "an empty value disables the durable PostgreSQL task queue."
+        )
     resources = get_postgres_resources(settings.database_url)
     try:
         resources.setup()

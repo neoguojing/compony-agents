@@ -6,6 +6,11 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _PACKAGE_CONFIG_DIR = Path(__file__).resolve().parent / "config"
 
+# 本地开发 PostgreSQL 默认 DSN(可被环境变量覆盖)。同一实例、两个逻辑库:
+# compony_agents 存平台态(checkpoint/Store/agent_tasks),resumes 只存简历业务数据。
+_DEFAULT_DEV_DATABASE_URL = "postgresql://resume:123456@localhost:5432/compony_agents"
+_DEFAULT_DEV_RESUME_DATABASE_URL = "postgresql://resume:123456@localhost:5432/resumes"
+
 
 class Settings(BaseSettings):
     """Application runtime settings; container and provider settings are configured separately."""

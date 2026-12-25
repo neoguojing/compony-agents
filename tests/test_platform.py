@@ -10,7 +10,17 @@ from compony_agents.agents.dynamic import create_send_fanout_subagent
 from compony_agents.agents.memory import create_memory_tools
 from compony_agents.platform.registry import WORKFLOW_MODULES, ModuleManifest, discover_modules
 from compony_agents.platform.tasks.tools import create_task_tools
+from compony_agents.settings import Settings
 from compony_agents.workers.async_tasks import AsyncTaskWorker, _create_workflow_handlers
+
+
+def test_settings_enable_persistence_by_default() -> None:
+    settings = Settings(_env_file=None)
+
+    assert settings.database_url.startswith("postgresql://")
+    assert settings.database_url.rsplit("/", 1)[-1] == "compony_agents"
+    assert settings.resume_database_url.rsplit("/", 1)[-1] == "resumes"
+    assert settings.database_url != settings.resume_database_url
 
 
 def test_module_registry_rejects_unregistered_workflows(tmp_path: Path) -> None:
