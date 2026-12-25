@@ -106,11 +106,16 @@ async def main() -> None:
     resources = get_postgres_resources(settings.database_url)
     try:
         resources.setup()
+        await resources.setup_async()
         task_store = PostgresTaskStore(resources.pool)
+        chat_kwargs: dict[str, object] = {}
+        if getattr(settings, "model_disable_thinking", True):
+            chat_kwargs["extra_body"] = {"think": False}
         model = ChatOpenAI(
             model=settings.openai_model,
             api_key=settings.litellm_master_key,
             base_url=settings.openai_base_url,
+            **chat_kwargs,
         )
         worker = AsyncTaskWorker(
             task_store,
@@ -120,7 +125,7 @@ async def main() -> None:
         )
         await worker.run_forever()
     finally:
-        resources.close()
+        await resources.aclose()
 
 
 if __name__ == "__main__":

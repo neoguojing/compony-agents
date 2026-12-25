@@ -9,6 +9,7 @@ from langchain_core.tools import BaseTool
 from langchain_openai import ChatOpenAI
 from langgraph.types import Checkpointer
 
+from compony_agents.agents.guardrails import domain_agent_limits
 from compony_agents.agents.registry import AgentDefinition, discover_agents, load_agent
 from compony_agents.settings import get_settings
 
@@ -42,7 +43,18 @@ def _with_agent_files(agent: Runnable, files: dict[str, dict[str, str]]) -> Runn
         enriched_state = {**state, "files": {**existing_files, **files}}
         return agent.invoke(enriched_state, config=config)
 
-    return RunnableLambda(invoke)
+    async def ainvoke(
+        state: dict[str, Any], config: RunnableConfig | None = None
+    ) -> dict[str, Any]:
+        # The supervisor propagates its own (async) checkpointer through the
+        # config; without this coroutine the RunnableLambda falls back to the
+        # sync branch, and SyncPregelLoop hits NotImplementedError on an
+        # async-only checkpointer (aget-style savers without sync get_tuple).
+        existing_files = state.get("files", {})
+        enriched_state = {**state, "files": {**existing_files, **files}}
+        return await agent.ainvoke(enriched_state, config=config)
+
+    return RunnableLambda(func=invoke, afunc=ainvoke)
 
 
 def create_domain_agent(
@@ -56,10 +68,14 @@ def create_domain_agent(
 ):
     settings = get_settings()
     definition = load_agent(config_dir or settings.agent_config_dir, domain)
+    chat_kwargs: dict[str, object] = {}
+    if getattr(settings, "model_disable_thinking", True):
+        chat_kwargs["extra_body"] = {"think": False}
     model = ChatOpenAI(
         model=settings.openai_model,
         api_key=settings.litellm_master_key,
         base_url=settings.openai_base_url,
+        **chat_kwargs,
     )
     subagents: list[SubAgent | CompiledSubAgent] = []
     for instruction_file in sorted(definition.directory.glob("subagents/*/agent.md")):
@@ -83,7 +99,7 @@ def create_domain_agent(
         subagents=subagents,
         skills=skills,
         memory=memory,
-        middleware=middleware,
+        middleware=[*domain_agent_limits(settings), *(middleware or [])],
         checkpointer=checkpointer,
     )
 

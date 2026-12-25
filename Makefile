@@ -1,4 +1,4 @@
-.PHONY: help uv-check venv install shell lint format test check build docker-build docker-build-app docker-build-resume-mcp docker-build-litellm clean clean-venv run run-resume-mcp run-worker up down logs
+.PHONY: help uv-check venv install shell lint format test check api-docs build docker-build docker-build-app docker-build-resume-mcp docker-build-litellm clean clean-venv run run-resume-mcp run-worker up down logs
 
 UV ?= uv
 PYTHON ?= python3
@@ -11,6 +11,7 @@ help:
 		"format            Format Python files with Ruff" \
 		"test              Run pytest" \
 		"check             Run lint and tests" \
+		"api-docs          Regenerate docs/api/openapi.json and fastapi.md from the FastAPI app" \
 		"build             Build wheel and source distribution" \
 		"docker-build      Build app, resume MCP, and LiteLLM images" \
 		"docker-build-app  Build the application image" \
@@ -50,6 +51,9 @@ check: venv
 	$(UV) run --locked --extra dev ruff check .
 	$(UV) run --locked --extra dev ruff format --check .
 	$(UV) run --locked --extra dev pytest
+
+api-docs: venv
+	$(UV) run --locked --extra dev python scripts/gen_api_docs.py
 
 build: venv
 	$(UV) run --locked --extra dev python -m build

@@ -198,7 +198,7 @@ async def test_resume_parser_persists_valid_resume_through_mcp(
         transport_headers.append(headers)
         yield object(), object(), object()
 
-    monkeypatch.setattr(mcp_repository, "streamable_http_client", fake_transport)
+    monkeypatch.setattr(mcp_repository, "streamablehttp_client", fake_transport)
     monkeypatch.setattr(
         mcp_repository,
         "ClientSession",
@@ -235,7 +235,7 @@ async def test_resume_parser_sends_invalid_contact_data_to_review(
         pytest.fail("Invalid resumes must not call the MCP persistence service.")
         yield object(), object(), object()
 
-    monkeypatch.setattr(mcp_repository, "streamable_http_client", unexpected_transport)
+    monkeypatch.setattr(mcp_repository, "streamablehttp_client", unexpected_transport)
     graph = create_resume_parser_graph(
         model=_Model(_resume(email=None, phone=None)),  # type: ignore[arg-type]
         mcp_url="http://resume-mcp.test/mcp",

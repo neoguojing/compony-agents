@@ -2,6 +2,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from langchain.agents.middleware import ToolCallLimitMiddleware
 from langchain_core.runnables import RunnableLambda
 
 from compony_agents.agents import main_agent, runtime
@@ -69,6 +70,25 @@ def test_create_domain_subagents_isolates_tools_and_loads_agent_context(
         "Review invoice details."
     )
     assert result["files"]["/memory/AGENTS.md"]["content"] == "Billing-specific guidance."
+
+
+async def test_with_agent_files_uses_async_agent_path() -> None:
+    from compony_agents.agents.runtime import _with_agent_files
+
+    class AsyncOnlyAgent:
+        async def ainvoke(self, state: dict, config: object = None) -> dict:
+            return {**state, "answered": True}
+
+        def invoke(self, state: dict, config: object = None) -> dict:
+            raise AssertionError("awaiting must use ainvoke, not the sync branch")
+
+    files = {"/memory/AGENTS.md": {"content": "guidance", "encoding": "utf-8"}}
+    runnable = _with_agent_files(AsyncOnlyAgent(), files)
+
+    result = await runnable.ainvoke({"messages": [], "files": {}})
+
+    assert result["answered"] is True
+    assert result["files"]["/memory/AGENTS.md"]["content"] == "guidance"
 
 
 def test_create_domain_subagents_rejects_tools_for_unknown_domains(
@@ -174,7 +194,9 @@ def test_create_main_graph_builds_generic_supervisor(
     assert captured["name"] == "main_agent"
     assert captured["tools"] == main_tools
     assert captured["subagents"] == domain_subagents
-    assert captured["middleware"] == []
+    limits = captured["middleware"]
+    assert all(isinstance(m, ToolCallLimitMiddleware) for m in limits)
+    assert len(limits) == 3  # global cap + submit_background_task + task
     assert "general-purpose main agent and supervisor" in captured["system_prompt"]
     assert "`billing` specialist as a starting point" in captured["system_prompt"]
 

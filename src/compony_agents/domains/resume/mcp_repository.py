@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from mcp import ClientSession
-from mcp.client.streamable_http import streamable_http_client
+from mcp.client.streamable_http import streamablehttp_client
 from mcp.types import TextContent
 from pydantic import BaseModel
 
@@ -27,7 +27,7 @@ class MCPResumeRepository:
                 "source_file_name": source_path.name,
             }
         )
-        async with streamable_http_client(self.server_url, headers=self.headers) as (
+        async with streamablehttp_client(self.server_url, headers=self.headers) as (
             read_stream,
             write_stream,
             _,

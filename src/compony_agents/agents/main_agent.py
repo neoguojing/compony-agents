@@ -12,6 +12,7 @@ from langgraph.graph.state import CompiledStateGraph
 from langgraph.store.memory import InMemoryStore
 from langgraph.types import Checkpointer
 
+from compony_agents.agents.guardrails import supervisor_limits
 from compony_agents.agents.mcp import create_mcp_proxy_tool, load_mcp_server_config
 from compony_agents.agents.memory import create_memory_tools
 from compony_agents.agents.registry import load_agent
@@ -75,10 +76,14 @@ def create_main_graph(
         f"\nUse the `{selected_domain}` specialist as a starting point when relevant; "
         "other configured specialists remain available."
     )
+    chat_kwargs: dict[str, object] = {}
+    if getattr(settings, "model_disable_thinking", True):
+        chat_kwargs["extra_body"] = {"think": False}
     model = ChatOpenAI(
         model=settings.openai_model,
         api_key=settings.litellm_master_key,
         base_url=settings.openai_base_url,
+        **chat_kwargs,
     )
     database_url = getattr(settings, "database_url", "")
     resources = get_postgres_resources(database_url) if database_url else None
@@ -154,7 +159,7 @@ def create_main_graph(
         tools=[*(tools or []), *task_tools],
         system_prompt=system_prompt,
         subagents=subagents,
-        middleware=list(middleware or []),
+        middleware=[*supervisor_limits(settings), *(middleware or [])],
         checkpointer=(
             checkpointer
             if checkpointer is not None

@@ -5,10 +5,10 @@ from pathlib import Path
 from string import Template
 from typing import Any
 
-from langchain_core.tools import BaseTool, StructuredTool
+from langchain_core.tools import BaseTool, StructuredTool, ToolException
 from langchain_mcp_adapters.client import MultiServerMCPClient
 from mcp import ClientSession
-from mcp.client.streamable_http import streamable_http_client
+from mcp.client.streamable_http import streamablehttp_client
 from mcp.types import TextContent
 
 from compony_agents.settings import get_settings
@@ -68,20 +68,30 @@ def create_mcp_proxy_tool(
 
     async def invoke_mcp_tool(tool_name: str, arguments: dict[str, Any]) -> str:
         if tool_name not in allowed_tools:
-            raise ValueError(f"Tool {tool_name!r} is not allowed for MCP server {server_name!r}.")
-        async with streamable_http_client(server_url, headers=headers) as (
-            read_stream,
-            write_stream,
-            _,
-        ):
-            async with ClientSession(read_stream, write_stream) as session:
-                await session.initialize()
-                result = await session.call_tool(tool_name, arguments=arguments)
+            raise ToolException(
+                f"Tool {tool_name!r} is not allowed for MCP server {server_name!r}. "
+                f"Allowed tool names: {', '.join(allowed_tools)}."
+            )
+        try:
+            async with streamablehttp_client(server_url, headers=headers) as (
+                read_stream,
+                write_stream,
+                _,
+            ):
+                async with ClientSession(read_stream, write_stream) as session:
+                    await session.initialize()
+                    result = await session.call_tool(tool_name, arguments=arguments)
+        except (TimeoutError, ToolException):
+            raise
+        except Exception as error:
+            raise ToolException(
+                f"MCP server {server_name!r} call failed: {type(error).__name__}: {error}"
+            ) from error
         if result.isError:
             details = "; ".join(
                 block.text for block in result.content if isinstance(block, TextContent)
             )
-            raise RuntimeError(f"MCP {server_name}.{tool_name} failed: {details}")
+            raise ToolException(f"MCP {server_name}.{tool_name} failed: {details}")
         if result.structuredContent is not None:
             return json.dumps(result.structuredContent, ensure_ascii=False, default=str)
         return "\n".join(block.text for block in result.content if isinstance(block, TextContent))
@@ -91,8 +101,10 @@ def create_mcp_proxy_tool(
         name=f"{server_name}_mcp",
         description=(
             f"Call the {server_name} MCP service. Allowed tool names: "
-            f"{', '.join(allowed_tools)}. Supply the selected tool's arguments as a JSON object."
+            f"{', '.join(allowed_tools)}. Supply the selected tool's arguments as a JSON object. "
+            "If a call returns an error, report it to the user instead of retrying the same call."
         ),
+        handle_tool_error=True,
     )
 
 

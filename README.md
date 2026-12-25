@@ -59,3 +59,4 @@ src/compony_agents/
 - [开发指南](./docs/develop.md)：环境变量、本地/Compose 启动、AG-UI smoke test、测试和 CI。
 - [系统架构](./docs/architecture.md)：运行时、目录边界、简历数据流、MCP 和持久化。
 - [新增业务 Domain](./docs/adding-domain.md)：以 resume 为例的目录、代码、配置和注册步骤。
+- [接口文档](./docs/api/README.md)：按服务（app / worker / resume-mcp / litellm / postgres）整理的端点与工具契约；FastAPI 部分由 `make api-docs` 自动生成。

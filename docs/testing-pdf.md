@@ -63,7 +63,7 @@ TEXT = "张三,8 年后端经验,精通 Python。曾就职于某某科技,负责
 with pymupdf.open() as doc:
     page = doc.new_page()
     for i in range(0, len(TEXT), 40):
-        page.insert_text((72, 72 + (i // 40) * 18), TEXT[i:i + 40])
+        page.insert_text((72, 72 + (i // 40) * 18), TEXT[i : i + 40])
     doc.save("data/resumes/cv.pdf")
 
 # ② 扫描版(无文字层,触发 OCR 回退)
@@ -75,8 +75,12 @@ with pymupdf.open() as doc:
 # ③ 加密版(应被拒绝)
 with pymupdf.open() as doc:
     doc.new_page().insert_text((72, 72), "secret")
-    doc.save("data/resumes/encrypted.pdf",
-             encryption=pymupdf.PDF_ENCRYPT_AES_256, owner_pw="o", user_pw="u")
+    doc.save(
+        "data/resumes/encrypted.pdf",
+        encryption=pymupdf.PDF_ENCRYPT_AES_256,
+        owner_pw="o",
+        user_pw="u",
+    )
 
 # ④ 坏文件(应被拒绝)
 open("data/resumes/fake.pdf", "wb").write(b"not a pdf at all")

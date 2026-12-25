@@ -106,7 +106,7 @@ curl -N http://localhost:8000/agent \
   --data '{
     "threadId": "local-thread-1",
     "runId": "local-run-1",
-    "messages": [{"id": "user-1", "role": "user", "content": "你好"}],
+    "messages": [{"id": "user-1", "role": "user", "content": "今天的天气"}],
     "tools": [],
     "context": []
   }'

@@ -20,13 +20,17 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     resources = get_postgres_resources(database_url)
     try:
         resources.setup()
+        await resources.setup_async()
     except Exception as error:
         raise RuntimeError(
             "DATABASE_URL is configured but PostgreSQL is not reachable. "
             "Start the database (see develop.md) or set DATABASE_URL to an empty "
             "value to run with in-process checkpoint/store."
         ) from error
-    yield
+    try:
+        yield
+    finally:
+        await resources.aclose()
 
 
 app = FastAPI(title="Compony Agents", version="0.1.0", lifespan=lifespan)
