@@ -18,7 +18,14 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         yield
         return
     resources = get_postgres_resources(database_url)
-    resources.setup()
+    try:
+        resources.setup()
+    except Exception as error:
+        raise RuntimeError(
+            "DATABASE_URL is configured but PostgreSQL is not reachable. "
+            "Start the database (see develop.md) or set DATABASE_URL to an empty "
+            "value to run with in-process checkpoint/store."
+        ) from error
     yield
 
 

@@ -11,10 +11,10 @@ services:
       OPENAI_MODEL: ${OPENAI_MODEL:-qwen-27b}
       OPENAI_BASE_URL: ${LITELLM_BASE_URL:-http://litellm:4000/v1}
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:-local-dev-master-key-change-this}
-      AGUI_AGENT_DOMAIN: ${AGUI_AGENT_DOMAIN:-customer_support}
+      AGUI_AGENT_DOMAIN: ${AGUI_AGENT_DOMAIN:-resume}
       AGUI_API_KEY: ${AGUI_API_KEY:-}
       AGUI_ALLOWED_ORIGINS: ${AGUI_ALLOWED_ORIGINS:-http://localhost:3000}
-      DATABASE_URL: postgresql://${POSTGRES_USER:-resume}:${POSTGRES_PASSWORD:-local-resume-password}@postgres:5432/${POSTGRES_DB:-resumes}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-resume}:${POSTGRES_PASSWORD:-123456}@postgres:5432/compony_agents
       ENABLED_MODULES: ${ENABLED_MODULES:-*}
       AGENT_MEMORY_DIR: /var/lib/compony-agents/memory
       RESUME_FILE_DIR: /var/lib/compony-agents/resumes
@@ -51,7 +51,7 @@ services:
       OPENAI_MODEL: ${OPENAI_MODEL:-qwen-27b}
       OPENAI_BASE_URL: ${LITELLM_BASE_URL:-http://litellm:4000/v1}
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:-local-dev-master-key-change-this}
-      DATABASE_URL: postgresql://${POSTGRES_USER:-resume}:${POSTGRES_PASSWORD:-local-resume-password}@postgres:5432/${POSTGRES_DB:-resumes}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-resume}:${POSTGRES_PASSWORD:-123456}@postgres:5432/compony_agents
       RESUME_MCP_URL: http://litellm:4000/resume_mcp/mcp
       RESUME_FILE_DIR: /var/lib/compony-agents/resumes
       AGENT_MEMORY_DIR: /var/lib/compony-agents/memory
@@ -82,7 +82,7 @@ services:
     environment:
       RESUME_MCP_HOST: 0.0.0.0
       RESUME_MCP_PORT: 8002
-      RESUME_DATABASE_URL: postgresql://${POSTGRES_USER:-resume}:${POSTGRES_PASSWORD:-local-resume-password}@postgres:5432/${POSTGRES_DB:-resumes}
+      RESUME_DATABASE_URL: postgresql://${POSTGRES_USER:-resume}:${POSTGRES_PASSWORD:-123456}@postgres:5432/${POSTGRES_DB:-resumes}
     expose:
       - "8002"
     networks:
@@ -102,9 +102,10 @@ services:
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-resumes}
       POSTGRES_USER: ${POSTGRES_USER:-resume}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local-resume-password}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-123456}
     volumes:
       - resume-postgres-data:/var/lib/postgresql/data
+      - ./docker/postgres/init-databases.sql:/docker-entrypoint-initdb.d/10-init-databases.sql:ro
     networks:
       - resume-private
       - resume-db

@@ -20,9 +20,9 @@ def test_create_domain_subagents_isolates_tools_and_loads_agent_context(
         "Handles invoice and billing questions.", encoding="utf-8"
     )
     (skills_dir / "SKILL.md").write_text("Review invoice details.", encoding="utf-8")
-    support_dir = config_dir / "customer_support"
-    support_dir.mkdir()
-    (support_dir / "agent.md").write_text("Handles customer requests.", encoding="utf-8")
+    warehouse_dir = config_dir / "warehouse"
+    warehouse_dir.mkdir()
+    (warehouse_dir / "agent.md").write_text("Handles warehouse requests.", encoding="utf-8")
 
     memory_dir = tmp_path / "memory"
     memory_file = memory_dir / "billing" / "AGENTS.md"
@@ -50,9 +50,9 @@ def test_create_domain_subagents_isolates_tools_and_loads_agent_context(
     billing = next(agent for agent in subagents if agent["name"] == "billing")
     result = billing["runnable"].invoke({"messages": [{"role": "user", "content": "Review this"}]})
 
-    assert {agent["name"] for agent in subagents} == {"billing", "customer_support"}
+    assert {agent["name"] for agent in subagents} == {"billing", "warehouse"}
     assert billing["description"] == "Handles invoice and billing questions."
-    assert received_tools == {"billing": billing_tools, "customer_support": None}
+    assert received_tools == {"billing": billing_tools, "warehouse": None}
     assert result["files"]["/skills/invoice_review/SKILL.md"]["content"] == (
         "Review invoice details."
     )
@@ -168,7 +168,7 @@ def test_create_main_graph_falls_back_to_an_enabled_domain(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     settings = SimpleNamespace(
-        agui_agent_domain="customer_support",
+        agui_agent_domain="legacy_support",
         agent_config_dir=tmp_path,
         litellm_master_key="test-key",
         openai_base_url="http://localhost/v1",

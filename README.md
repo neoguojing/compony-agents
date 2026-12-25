@@ -4,14 +4,22 @@
 
 ## 快速开始
 
-需要 Python 3.11+ 和 [uv](https://docs.astral.sh/uv/)；使用随项目提供的 LiteLLM 时还需要 Docker Engine 和 Compose v2。下面是**本机运行 API**的最短路径：应用依赖 LiteLLM，但不要求本机 PostgreSQL；`.env.example` 中 `DATABASE_URL` 留空时，Agent state 使用进程内存储，重启后不会保留。首次启动前，默认模型 `qwen-27b` 需要宿主机 Ollama 正在运行并已下载 `qwen3.8:27b`；也可改用已配置的云端模型。
+需要 Python 3.11+ 和 [uv](https://docs.astral.sh/uv/)；使用随项目提供的 LiteLLM 时还需要 Docker Engine 和 Compose v2。下面是**本机运行 API**的最短路径：应用依赖 LiteLLM 和 PostgreSQL——`.env.example` 中 `DATABASE_URL` 默认指向本机 `localhost:5432`，开箱即启用持久化 checkpoint、长期 memory 和后台任务队列；将该变量置空可退回进程内存储（重启不保留，且无法运行 Worker）。首次启动前，默认模型 `qwen-27b` 需要宿主机 Ollama 正在运行并已下载 `qwen3.8:27b`；也可改用已配置的云端模型。
 
 ```bash
 cp .env.example .env
 make install
 docker compose up -d --build litellm
+docker run -d --name compony-agents-dev-postgres \
+  -p 127.0.0.1:5432:5432 \
+  -e POSTGRES_DB=resumes -e POSTGRES_USER=resume \
+  -e POSTGRES_PASSWORD=123456 \
+  -v "$PWD/docker/postgres/init-databases.sql:/docker-entrypoint-initdb.d/10-init-databases.sql:ro" \
+  postgres:17-alpine
 make run
 ```
+
+（快速命令未挂数据卷；持久化数据与完整参数见 [develop.md](./develop.md) 第 3 节。）
 
 另开终端检查 API 和可用领域：
 
@@ -84,25 +92,25 @@ curl -fsS http://localhost:8000/agents
 
 初次贡献可按“配置/Prompt → 领域代码与工具 → 模块 manifest → workflow/worker（仅复杂或后台流程需要）→ 测试”的顺序实施；详细验证命令和 CI 规则见 [develop.md](./develop.md)。
 
-领域 Agent 通过 `create_domain_agent("customer_support")` 按名称加载包内 `config/domains/customer_support/`。需要执行时调用 `invoke_domain_agent()`；自定义工具由调用方显式传入，避免不同业务领域互相导入或意外暴露工具：
+领域 Agent 通过 `create_domain_agent("<domain>")` 按名称加载包内 `config/domains/<domain>/`（当前内置领域为 `resume`，新增领域参照它）。需要执行时调用 `invoke_domain_agent()`；自定义工具由调用方显式传入，避免不同业务领域互相导入或意外暴露工具：
 
 ```python
 from compony_agents.agents.runtime import create_domain_agent
-from compony_agents.domains.customer_support.tools import CUSTOMER_SUPPORT_TOOLS
+from compony_agents.domains.warehouse.tools import WAREHOUSE_TOOLS
 
-agent = create_domain_agent("customer_support", tools=CUSTOMER_SUPPORT_TOOLS)
+agent = create_domain_agent("warehouse", tools=WAREHOUSE_TOOLS)
 ```
 
-上例中的 `tools.py` 是添加领域工具时在 `src/compony_agents/domains/customer_support/` 下创建的模块；注册表不会自动导入它。添加新领域时，在 `src/compony_agents/config/domains/` 添加配置，并按需在 `src/compony_agents/domains/` 添加业务代码。MCP tools 可通过 `load_mcp_tools()` 加载包内默认配置，也可显式传入自定义配置文件。
+上例中的 `tools.py` 是添加新领域工具时在 `src/compony_agents/domains/warehouse/` 下创建的模块；注册表不会自动导入它。添加新领域时，在 `src/compony_agents/config/domains/<domain>/` 添加配置（可复制 `resume/` 的 agent.md、skills、subagents 结构），并按需在 `src/compony_agents/domains/<domain>/` 添加业务代码。MCP tools 可通过 `load_mcp_tools()` 加载包内默认配置，也可显式传入自定义配置文件。
 
 通过主 Agent 调度多个领域时，工具需按领域映射传入，避免跨领域暴露：
 
 ```python
 from compony_agents.agents.main_agent import create_main_graph
-from compony_agents.domains.customer_support.tools import CUSTOMER_SUPPORT_TOOLS
+from compony_agents.domains.warehouse.tools import WAREHOUSE_TOOLS
 
 graph = create_main_graph(
-    domain_tools={"customer_support": CUSTOMER_SUPPORT_TOOLS},
+    domain_tools={"warehouse": WAREHOUSE_TOOLS},
 )
 ```
 
@@ -163,7 +171,7 @@ AG-UI Client
 
 本地 API endpoint 为 `http://localhost:8000/agent`。任意兼容 AG-UI 的客户端均可通过宿主机地址、同一 Docker network 中的 `http://app:8000/agent` 或部署环境可达的 API 地址接入；浏览器客户端需将网页 origin 加到 `AGUI_ALLOWED_ORIGINS`。
 
-配置非空 `AGUI_API_KEY` 后，AG-UI endpoint 需要 `Authorization: Bearer <AGUI_API_KEY>`。生产部署应设置密钥并通过企业认证/网络策略限制访问。未配置 `DATABASE_URL` 时使用进程内 checkpoint/store，适合开发或单副本；Compose 默认配置 PostgreSQL 持久化 Agent state、memory 和后台任务。
+配置非空 `AGUI_API_KEY` 后，AG-UI endpoint 需要 `Authorization: Bearer <AGUI_API_KEY>`。生产部署应设置密钥并通过企业认证/网络策略限制访问。`DATABASE_URL` 默认非空（本机 `localhost:5432`），API 启动即使用 PostgreSQL 持久化 Agent state、memory 和后台任务；仅当显式置空时才回退进程内 checkpoint/store，适合临时开发或单副本。Compose 为 app/worker 自动注入内部 PostgreSQL DSN。
 
 AG-UI endpoint 使用 `ag-ui-langgraph` 的 LangGraph/FastAPI 适配器，负责输入映射、run/checkpoint 关联和标准 SSE 事件，避免手写协议事件流。AG-UI 是面向客户端的 Agent 交互协议；MCP 是 Agent 内部可选的工具接入协议，两者不是替代关系。
 
@@ -176,7 +184,7 @@ from compony_agents.agents.mcp import load_mcp_tools
 from compony_agents.agents.runtime import invoke_domain_agent
 
 tools = await load_mcp_tools()
-result = invoke_domain_agent("customer_support", "你好", tools=tools)
+result = invoke_domain_agent("resume", "你好", tools=tools)
 ```
 
 ## 容器部署
@@ -214,19 +222,19 @@ docker compose build litellm
 | `OLLAMA_API_BASE` / `VLLM_API_BASE` | 宿主机 Ollama / vLLM 地址 |
 | `OPENROUTER_API_KEY` / `GEMINI_API_KEY` / `GROQ_API_KEY` | 可选云端模型 provider 密钥 |
 | `LITELLM_HTTP_PROXY` / `LITELLM_HTTPS_PROXY` | 可选 LiteLLM 容器外网代理地址 |
-| `AGUI_AGENT_DOMAIN` | AG-UI endpoint 使用的默认业务领域 |
+| `AGUI_AGENT_DOMAIN` | AG-UI endpoint 使用的优先领域提示，默认 `resume`；未启用时回退第一个已启用领域 |
 | `AGUI_API_KEY` | 可选 AG-UI Bearer token；部署环境建议设置 |
 | `AGUI_ALLOWED_ORIGINS` | 允许直连 Agent API 的浏览器 origin，多个值用逗号分隔；默认 `http://localhost:3000` |
 | `AGENT_CONFIG_DIR` | 可选领域配置覆盖目录；默认使用包内 `config/domains/` |
 | `AGENT_MEMORY_DIR` | Agent memory 数据目录；默认 `.agent-memory/` |
-| `DATABASE_URL` | 可选 PostgreSQL DSN；本机快速开始保持为空以使用进程内 state；配置后启用持久化 checkpoint、long-term Store 和后台任务。Compose 自动注入内部 PostgreSQL DSN |
+| `DATABASE_URL` | 平台 PostgreSQL DSN，默认 `postgresql://resume:123456@localhost:5432/compony_agents`（平台库，与 `resumes` 业务库分离、同实例），开箱启用持久化 checkpoint、long-term Store 和后台任务（启动时需数据库可达，否则报错）。显式置空回退进程内 state；Compose 自动注入内部 PostgreSQL DSN |
 | `ENABLED_MODULES` | 逗号分隔的业务模块 ID，默认 `*` |
 | `RESUME_HOST_FILE_DIR` | Compose 简历 PDF 输入目录，默认 `./data/resumes`；容器只读挂载到 app 和 worker |
 | `ASYNC_TASK_POLL_SECONDS` / `ASYNC_TASK_LEASE_SECONDS` / `ASYNC_TASK_MAX_ATTEMPTS` | 后台任务 Worker 轮询间隔、lease 和最大尝试次数 |
 | `MCP_CONFIG_PATH` | 可选 MCP 配置覆盖文件；默认使用包内 `config/mcp/servers.toml` |
 | `RESUME_MCP_URL` | 简历解析调用的 LiteLLM MCP endpoint；本机默认 `http://localhost:4000/resume_mcp/mcp`，Compose 使用 `http://litellm:4000/resume_mcp/mcp` |
 | `RESUME_DATABASE_URL` | 简历 PostgreSQL 连接串；本机默认连接 `localhost:5432`，Compose 内部连接 `postgres:5432`。生产环境通过 secret 注入 |
-| `POSTGRES_DB` / `POSTGRES_USER` / `POSTGRES_PASSWORD` | Compose PostgreSQL 初始化参数；默认值仅供本地开发，部署必须设置强密码并妥善保管 |
+| `POSTGRES_DB` / `POSTGRES_USER` / `POSTGRES_PASSWORD` | Compose PostgreSQL 初始化参数（业务库名 / 用户 / 密码，默认 `resumes` / `resume` / `123456`）；平台库 `compony_agents` 由 `docker/postgres/init-databases.sql` 自动创建；默认值仅供本地开发，部署必须设置强密码并妥善保管 |
 | `POSTGRES_IMAGE` | 可选 PostgreSQL 镜像，默认 `postgres:17-alpine`；部署建议固定已验证的版本或 digest |
 
 不要提交 `.env`、Agent memory 内容、生产 MCP 凭据或模型密钥。

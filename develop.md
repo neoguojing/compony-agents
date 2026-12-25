@@ -43,7 +43,7 @@ cp .env.example .env
 | `HF_HUB_OFFLINE` / `TRANSFORMERS_OFFLINE` | 可选 | 默认 `1`，沿用本地模型离线运行设置。 |
 | `LITELLM_HTTP_PROXY` / `LITELLM_HTTPS_PROXY` | 可选 | LiteLLM 容器访问外网所用代理。代理运行在宿主机时写 `http://host.docker.internal:<port>`，不能写 `127.0.0.1`。使用独立变量以避免误传主机 shell 中指向 `127.0.0.1` 的代理设置。 |
 | `LITELLM_NO_PROXY` | 可选 | 默认包含 `host.docker.internal`、本地服务名和 RFC1918 子网，确保访问 Ollama/vLLM 时不走外网代理。 |
-| `AGUI_AGENT_DOMAIN` | 可选 | 默认 `customer_support`；必须对应包内 `config/domains/<domain>/agent.md`，作为主 Agent 的优先领域提示，不限制其他领域委派。 |
+| `AGUI_AGENT_DOMAIN` | 可选 | 默认 `resume`；必须对应包内 `config/domains/<domain>/agent.md`，作为主 Agent 的优先领域提示，不限制其他领域委派。 |
 | `AGUI_API_KEY` | 本地可选，部署建议配置 | 设置后 `/agent` 需要 `Authorization: Bearer <key>`。该 key 与 LiteLLM key 用途不同。 |
 | `AGUI_ALLOWED_ORIGINS` | 浏览器直连时配置 | 允许访问 Agent API 的网页 origin，多个值以逗号分隔；默认 `http://localhost:3000`。 |
 | `APP_PORT` / `LITELLM_PORT` | 可选 | 宿主机端口，默认分别为 `8000`、`4000`。 |
@@ -53,12 +53,12 @@ cp .env.example .env
 | `AGENT_MEMORY_DIR` | 可选 | 本机默认 `.agent-memory/`；Compose 设置为 `/var/lib/compony-agents/memory` 并挂载命名 volume。memory 数据不会放进安装包。 |
 | `MCP_CONFIG_PATH` | 可选 | 默认使用 Python 包内的 `config/mcp/servers.toml`；仅在需要覆盖 MCP server 定义时设置。 |
 | `RESUME_MCP_URL` | 可选 | 简历 MCP 的 LiteLLM 代理 endpoint；本机默认 `http://localhost:4000/resume_mcp/mcp`，Compose app/worker 使用 `http://litellm:4000/resume_mcp/mcp`。 |
-| `RESUME_DATABASE_URL` | 可选 | PostgreSQL DSN；本机默认连接 `localhost:5432`，Compose 中连接仅内网可达的 `postgres:5432`。生产环境使用 secret 注入。 |
-| `DATABASE_URL` | 本机可选，Compose 自动设置 | 本机快速开始留空，使用进程内 checkpoint/store，重启后不保留 state，且不能运行持久任务 Worker；配置 PostgreSQL DSN 后启用持久化。Compose 自动连接私有 PostgreSQL。 |
+| `RESUME_DATABASE_URL` | 可选 | 业务库 DSN，默认 `postgresql://resume:123456@localhost:5432/resumes`，仅 resume-mcp 读写；Compose 中连接仅内网可达的 `postgres:5432`。生产环境使用 secret 注入。 |
+| `DATABASE_URL` | 默认启用，Compose 自动覆盖 | 平台库 DSN，默认 `postgresql://resume:123456@localhost:5432/compony_agents`（与业务库 `resumes` 同实例、分库），存放 checkpoint、长期 Store 与 `agent_tasks` 队列；API 启动即使用，要求数据库可达。显式置空才回退进程内后端（重启不保留 state，且不能运行持久任务 Worker）。Compose 自动连接私有 PostgreSQL。 |
 | `ENABLED_MODULES` | 可选 | 以逗号分隔的启用模块 ID，默认 `*`；模块 manifest 位于 `src/compony_agents/config/modules/`。 |
 | `RESUME_HOST_FILE_DIR` | Compose 简历解析 | 宿主机简历 PDF 目录，默认 `./data/resumes`；app/worker 只读挂载，并只接受该目录内的文件。 |
 | `ASYNC_TASK_POLL_SECONDS` / `ASYNC_TASK_LEASE_SECONDS` / `ASYNC_TASK_MAX_ATTEMPTS` | 可选 | 后台 workflow Worker 轮询间隔、lease 和最大尝试次数。 |
-| `POSTGRES_DB` / `POSTGRES_USER` / `POSTGRES_PASSWORD` | Compose 简历数据库 | PostgreSQL 初始化配置；示例默认值只用于本地开发，部署环境必须覆盖密码。 |
+| `POSTGRES_DB` / `POSTGRES_USER` / `POSTGRES_PASSWORD` | Compose PostgreSQL 初始化 | 业务库名 / 用户 / 密码，默认 `resumes` / `resume` / `123456`；平台库 `compony_agents` 由 `docker/postgres/init-databases.sql` 在容器首次初始化时创建。示例默认值只用于本地开发，部署环境必须覆盖密码。 |
 | `LOG_LEVEL` | 当前无需设置 | 示例配置中的预留项；当前应用尚未据此设置日志级别。 |
 
 请求失败时，先确认 `LITELLM_MASTER_KEY` 在 app 和 LiteLLM 两端一致、`OPENAI_MODEL` 存在于 LiteLLM `model_list`，再按 provider 检查模型服务或对应 key。默认 `qwen-27b` 需要宿主机 Ollama 正在运行且已下载该模型；只有云端 provider 才需要相应云端 key。
@@ -89,7 +89,7 @@ docker compose up -d --build litellm
 make run
 ```
 
-本机 API 快速开始不需要 PostgreSQL 或简历 MCP。若 `DATABASE_URL` 留空，Agent checkpoint 和 memory store 使用进程内后端；长任务 Worker 需要 PostgreSQL。要在本机运行简历解析，还需额外启动 PostgreSQL 和简历 MCP。可用下面的 loopback-only PostgreSQL 容器作为本地开发依赖（卷会保留数据）：
+本机 API 快速开始不需要简历 MCP，但需要 PostgreSQL：`DATABASE_URL` 默认非空并指向 `localhost:5432`，未启动数据库时 `make run` 会在 lifespan 阶段报错（要临时用进程内 checkpoint/store 并跳过 Worker，可将 `DATABASE_URL` 显式置空）。要在本机运行简历解析，还需额外启动简历 MCP。可用下面的 loopback-only PostgreSQL 容器作为本地开发依赖（卷会保留数据）：
 
 ```bash
 docker run --name compony-agents-dev-postgres -d \
@@ -97,12 +97,13 @@ docker run --name compony-agents-dev-postgres -d \
   -p 127.0.0.1:5432:5432 \
   -e POSTGRES_DB=resumes \
   -e POSTGRES_USER=resume \
-  -e POSTGRES_PASSWORD=local-resume-password \
+  -e POSTGRES_PASSWORD=123456 \
   -v compony-agents-dev-postgres-data:/var/lib/postgresql/data \
+  -v "$PWD/docker/postgres/init-databases.sql:/docker-entrypoint-initdb.d/10-init-databases.sql:ro" \
   postgres:17-alpine
 ```
 
-等待数据库就绪（`docker exec compony-agents-dev-postgres pg_isready -U resume -d resumes` 返回 accepting connections）。示例 `.env` 中的 `RESUME_DATABASE_URL` 已指向该数据库；若更改了密码，需同步更新此 DSN。若还需要本机 API 的持久化 state 和后台任务，将 `DATABASE_URL` 设为 `postgresql://resume:local-resume-password@localhost:5432/resumes`，再启动 LiteLLM 代理和简历 MCP 服务：
+等待数据库就绪（`docker exec compony-agents-dev-postgres pg_isready -U resume -d resumes` 返回 accepting connections）。示例 `.env` 中的 `RESUME_DATABASE_URL`（业务库 `resumes`）与 `DATABASE_URL`（平台库 `compony_agents`）已默认指向该实例的两个分库，本机 API 的持久化 state、memory 和后台任务开箱可用；若更改了密码，需同步更新这两个 DSN。再启动 LiteLLM 代理和简历 MCP 服务：
 
 ```bash
 docker compose up -d --build litellm resume-mcp

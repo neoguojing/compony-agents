@@ -1,7 +1,14 @@
+import pytest
 from fastapi.testclient import TestClient
 
 from compony_agents.api import app
 from compony_agents.settings import get_settings
+
+
+@pytest.fixture(autouse=True)
+def _in_process_persistence(monkeypatch: pytest.MonkeyPatch) -> None:
+    # 空 DATABASE_URL 走进程内 checkpoint/store，令端点装配测试不依赖 PostgreSQL。
+    monkeypatch.setattr(get_settings(), "database_url", "")
 
 
 def test_agui_endpoint_is_registered() -> None:

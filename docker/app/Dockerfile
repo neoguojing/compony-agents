@@ -18,6 +18,11 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PATH="/app/.venv/bin:$PATH"
 
+# PDF 工作流的 OCR 回退依赖 PyMuPDF get_textpage_ocr，需要 Tesseract 二进制与语言包
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng tesseract-ocr-chi-sim \
+    && rm -rf /var/lib/apt/lists/*
+
 RUN useradd --create-home --uid 10001 app \
     && mkdir -p /var/lib/compony-agents/memory \
     && chown -R app:app /var/lib/compony-agents
