@@ -14,11 +14,11 @@ from compony_agents.settings import Settings
 from compony_agents.workers.async_tasks import AsyncTaskWorker, _create_workflow_handlers
 
 
-def test_settings_enable_persistence_by_default() -> None:
+def test_settings_use_separate_persistence_databases_by_default() -> None:
     settings = Settings(_env_file=None)
 
     assert settings.database_url.startswith("postgresql://")
-    assert settings.database_url.rsplit("/", 1)[-1] == "compony_agents"
+    assert settings.database_url.rsplit("/", 1)[-1] == "agent_platform"
     assert settings.resume_database_url.rsplit("/", 1)[-1] == "resumes"
     assert settings.database_url != settings.resume_database_url
 
