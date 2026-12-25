@@ -1,9 +1,6 @@
-<<<<<<< HEAD
 from pathlib import Path
 from types import SimpleNamespace
 
-=======
->>>>>>> 056a68643c0e639af2b25e44de24167af15b529f
 import pytest
 from fastapi.testclient import TestClient
 
