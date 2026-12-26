@@ -12,8 +12,8 @@ import pymupdf
 import pytest
 from test_pdf_parser import FakeModel, FakeRepository, _document
 
-from compony_agents.domains.pdf_parser import ParsedPDFDocument, create_pdf_parser_graph
-from compony_agents.domains.pdf_parser.workflow import _extract_pdf_text
+from compony_agents.subagents.resume.pdf_parser import ParsedPDFDocument, create_pdf_parser_graph
+from compony_agents.subagents.resume.pdf_parser.workflow import _extract_pdf_text
 
 LONG_TEXT = (
     "Quarterly financial report. Revenue increased by twelve percent year over year "

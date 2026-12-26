@@ -9,12 +9,12 @@ from uuid import uuid4
 import pytest
 from pydantic import ValidationError
 
-from compony_agents.domains.resume import mcp_repository
-from compony_agents.domains.resume.models import ResumeCreate, ResumeUpdate
-from compony_agents.domains.resume.parser import create_resume_parser_graph
-from compony_agents.mcp_servers.resumes import server as resume_mcp_server
-from compony_agents.mcp_servers.resumes.server import mcp as resume_mcp
-from compony_agents.mcp_servers.resumes.store import PostgresResumeStore
+from compony_agents.subagents.resume import mcp_repository
+from compony_agents.subagents.resume.mcp import server as resume_mcp_server
+from compony_agents.subagents.resume.mcp.server import mcp as resume_mcp
+from compony_agents.subagents.resume.mcp.store import PostgresResumeStore
+from compony_agents.subagents.resume.models import ResumeCreate, ResumeUpdate
+from compony_agents.subagents.resume.parser import create_resume_parser_graph
 
 
 def _resume(**overrides: Any) -> dict[str, Any]:

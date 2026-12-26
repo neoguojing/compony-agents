@@ -1,51 +1,16 @@
+"""MCP proxy tool factory for business subagents.
+
+Connection declarations live in each business module (``business.mcp_connection``),
+not in config files — the business code is the single registration point.
+"""
+
 import json
-import os
-import tomllib
-from pathlib import Path
-from string import Template
 from typing import Any
 
 from langchain_core.tools import BaseTool, StructuredTool, ToolException
-from langchain_mcp_adapters.client import MultiServerMCPClient
 from mcp import ClientSession
 from mcp.client.streamable_http import streamablehttp_client
 from mcp.types import TextContent
-
-from compony_agents.settings import get_settings
-
-
-def _expand_environment(value: Any, environment: dict[str, str] | None = None) -> Any:
-    variables = environment or os.environ
-    if isinstance(value, str):
-        return Template(value).substitute(variables)
-    if isinstance(value, list):
-        return [_expand_environment(item, variables) for item in value]
-    if isinstance(value, dict):
-        return {key: _expand_environment(item, variables) for key, item in value.items()}
-    return value
-
-
-def _mcp_environment() -> dict[str, str]:
-    settings = get_settings()
-    return {
-        **os.environ,
-        "LITELLM_MASTER_KEY": getattr(settings, "litellm_master_key", ""),
-        "RESUME_MCP_URL": getattr(settings, "resume_mcp_url", ""),
-    }
-
-
-async def load_mcp_tools(config_path: Path | str | None = None) -> list[BaseTool]:
-    path = Path(config_path) if config_path is not None else get_settings().mcp_config_path
-    with path.open("rb") as config_file:
-        config = tomllib.load(config_file)
-    servers = _expand_environment(config.get("servers", {}), _mcp_environment())
-    if not isinstance(servers, dict):
-        raise ValueError("MCP configuration must define a [servers] table")
-    if not servers:
-        return []
-
-    client = MultiServerMCPClient(servers)
-    return await client.get_tools()
 
 
 def create_mcp_proxy_tool(
@@ -53,10 +18,10 @@ def create_mcp_proxy_tool(
     server_config: dict[str, Any],
     allowed_tools: list[str],
 ) -> BaseTool:
-    """Create one module-scoped tool that can invoke only allowlisted MCP tools."""
+    """Create one business-scoped tool that can invoke only allowlisted MCP tools."""
     transport = server_config.get("transport")
     server_url = server_config.get("url")
-    if transport != "streamable_http" or not isinstance(server_url, str):
+    if transport != "streamable_http" or not isinstance(server_url, str) or not server_url:
         raise ValueError(f"MCP server {server_name!r} must use streamable_http with a URL.")
     headers = server_config.get("headers", {})
     if not isinstance(headers, dict) or not all(
@@ -106,17 +71,3 @@ def create_mcp_proxy_tool(
         ),
         handle_tool_error=True,
     )
-
-
-def load_mcp_server_config(
-    server_name: str,
-    config_path: Path | str | None = None,
-) -> dict[str, Any]:
-    path = Path(config_path) if config_path is not None else get_settings().mcp_config_path
-    with path.open("rb") as config_file:
-        config = tomllib.load(config_file)
-    servers = _expand_environment(config.get("servers", {}), _mcp_environment())
-    server_config = servers.get(server_name) if isinstance(servers, dict) else None
-    if not isinstance(server_config, dict):
-        raise LookupError(f"MCP server {server_name!r} is not configured in {path}.")
-    return server_config

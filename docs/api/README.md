@@ -7,22 +7,25 @@
 | 服务 | 接口类型 | 端口（Compose） | 宿主机可达 | 认证 | 文档 |
 | --- | --- | --- | --- | --- | --- |
 | `app` | HTTP（FastAPI + AG-UI SSE） | `8000`（`APP_PORT`） | ✅ `${APP_PORT}:8000` | `/agent` 可选 `AGUI_API_KEY` Bearer | [app.md](./app.md) · 自动生成：[fastapi.md](./fastapi.md) / [openapi.json](./openapi.json) |
-| `worker` | 无 HTTP；PostgreSQL 任务队列 + Supervisor 工具 | — | ❌ | 队列按 owner（user_id/thread_id）隔离 | [worker.md](./worker.md) |
-| `resume-mcp` | MCP streamable-http | `8002`（`expose`，仅内部网络） | ❌（经 LiteLLM 代理访问） | 代理层 `x-litellm-api-key` | [resume-mcp.md](./resume-mcp.md) |
+| `agent-server` | Agent Protocol（deepagents AsyncSubAgent 后端） | `2024`（`PROTOCOL_PORT`） | ✅ `${PROTOCOL_PORT:-2024}:2024` | 可选 `PROTOCOL_API_KEY` Bearer | [agent-protocol.md](./agent-protocol.md) |
+| `<biz>-mcp`（如 `resume-mcp`） | MCP streamable-http，每业务一个独立服务 | `8002`（`expose`，仅内部网络） | ❌（经 LiteLLM 代理访问） | 代理层 `x-litellm-api-key` | [resume-mcp.md](./resume-mcp.md) |
 | `litellm` | HTTP（OpenAI 兼容 `/v1` + MCP 代理） | `4000`（`LITELLM_PORT`） | ✅ `${LITELLM_PORT}:4000` | `LITELLM_MASTER_KEY` Bearer | [litellm.md](./litellm.md) |
 | `postgres` | PostgreSQL 5432（wire protocol） | `5432` | ❌（仅 Compose 内部网络） | `POSTGRES_USER` / `POSTGRES_PASSWORD` | [postgres.md](./postgres.md) |
+
+> 原 `worker`（自研任务队列）与 `mcp-gateway`（统一网关）均已移除：后台任务由 `AsyncSubAgent` + `agent-server` 承担，MCP 改为每业务独立服务。
 
 ## 调用关系速查
 
 ```text
 外部客户端
-  ├─ app:8000/agent（AG-UI SSE）      → Supervisor → 领域 SubAgent / 后台任务工具
-  ├─ app:8000/healthz|/agents|/modules（运维/自省）
+  ├─ app:8000/agent（AG-UI SSE）  → Supervisor → 同步领域 SubAgent / start_async_task
+  ├─ app:8000/healthz|/agents（自省）
+  ├─ agent-server:2024（Agent Protocol）  # 每业务一实例，托管异步 graph 运行
   └─ litellm:4000
-       ├─ /v1/...（模型调用，app/worker 经此访问 LLM）
+       ├─ /v1/...（模型调用，app/agent-server 经此访问 LLM）
        └─ /resume_mcp/mcp（MCP 代理）→ resume-mcp:8002/mcp → PostgreSQL(resumes)
 
-worker ←→ PostgreSQL(agent_platform.agent_tasks)  # 队列领取与结果写回，无对外端口
+agent-server / app ←→ PostgreSQL(agent_platform: checkpoint/Store/protocol_threads/protocol_runs)
 ```
 
 ## 自动生成文档

@@ -1,16 +1,16 @@
-# resume-mcp 服务接口（MCP 工具）
+# resume 业务 MCP 服务（独立部署）
 
-来源：`src/compony_agents/mcp_servers/resumes/server.py`（FastMCP，`stateless_http=True`）。
+来源：`src/compony_agents/subagents/resume/mcp/server.py`（FastMCP，`stateless_http=True`）。独立服务部署：compose `resume-mcp` 服务块（每业务一个），入口 `python -m compony_agents.subagents.resume.mcp.server`。
 
 ## 连接方式
 
 | 途径 | Endpoint | 认证 |
 | --- | --- | --- |
 | **标准路径（经 LiteLLM 代理）** | 本机 `http://localhost:4000/resume_mcp/mcp`；Compose `http://litellm:4000/resume_mcp/mcp` | header `x-litellm-api-key: Bearer <LITELLM_MASTER_KEY>` |
-| 直连（仅内网调试） | `http://resume-mcp:8002/mcp` | 无——依赖网络隔离（仅 `mcp-private`/`resume-db` 网络可达，不发布宿主机端口） |
+| 直连服务（仅内网调试） | `http://resume-mcp:8002/mcp` | 无——依赖网络隔离（仅 `mcp-private`/`resume-db` 网络可达，不发布宿主机端口） |
 
-- Transport：Streamable HTTP。URL/header 由 `config/mcp/servers.toml`（Agent 工具路径）与 `RESUME_MCP_URL`（PDF workflow 的 `MCPResumeRepository` 路径）两处独立消费。
-- 监听端口/地址由 `RESUME_MCP_HOST`/`RESUME_MCP_PORT` 控制（默认 `127.0.0.1:8002`，Compose 置 `0.0.0.0`）。
+- Transport：Streamable HTTP。URL/header 声明均在代码侧：Agent 工具路径见 `business.mcp_connection()`（值取 `RESUME_MCP_URL` 等类型化 settings）；PDF workflow 的 `MCPResumeRepository` 直接读 `RESUME_MCP_URL`。
+- 独立运行（调试）：`python -m compony_agents.subagents.resume.mcp.server`，监听 `RESUME_MCP_HOST`/`RESUME_MCP_PORT`。
 
 ## 工具清单
 

@@ -1,6 +1,6 @@
 # 开发、运行与测试
 
-本文是开发操作指南：配置、启动方式、AG-UI smoke test 和验证命令。以下命令均从仓库根目录运行。项目组件关系见[系统架构](./docs/architecture.md)，新增业务领域见[新增 Domain 指南](./docs/adding-domain.md)。
+本文是开发操作指南：配置、启动方式、AG-UI smoke test 和验证命令。以下命令均从仓库根目录运行。项目组件关系见[系统架构](./architecture.md)，新增业务见[新增业务 Subagent 指南](./add-business.md)。
 
 ## 环境准备
 
@@ -21,15 +21,16 @@ Makefile 使用 uv 管理仓库根目录下的 `.venv`。`make install` 会同�
 | --- | --- |
 | `OPENAI_MODEL`、`OPENAI_BASE_URL`、`LITELLM_MASTER_KEY` | 模型路由名、LiteLLM endpoint 和应用访问 LiteLLM 的 key；本机 Python 默认连接 `localhost:4000`。 |
 | `OLLAMA_API_BASE`、`VLLM_API_BASE`、`*_API_KEY` | LiteLLM 的模型 provider 地址和可选云端凭据；容器访问宿主机服务默认使用 `host.docker.internal`。 |
-| `ENABLED_MODULES`、`AGUI_AGENT_DOMAIN` | 启用的业务模块和主 Agent 优先提示的领域；默认启用模块 manifest 中标记为 enabled 的模块，并以 resume 为优先领域。 |
+| `ENABLED_SUBAGENTS`、`AGUI_AGENT_DOMAIN` | 启用的业务 id（`subagents/<biz>`，逗号分隔，`*` 全启）和主 Agent 优先提示的领域。 |
 | `AGUI_API_KEY`、`AGUI_ALLOWED_ORIGINS` | 可选 API Bearer token 和浏览器 CORS origin。 |
-| `AGENT_CONFIG_DIR`、`MODULE_CONFIG_DIR`、`MCP_CONFIG_PATH` | 本机 Python 运行时的可选配置目录覆盖；Compose 使用镜像内默认配置，覆盖时还需为服务配置挂载。 |
+| `AGENT_CONFIG_DIR` | 本机运行时的可选覆盖：业务目录（默认包内 `subagents/`）；MCP 连接声明在业务代码内，无配置文件。 |
 | `DATABASE_URL`、`RESUME_DATABASE_URL`、`POSTGRES_USER`、`POSTGRES_PASSWORD` | 分别连接 `agent_platform`（Agent checkpoint/store/后台队列）和 `resumes`（简历 MCP 业务数据）；用户名默认 `admin`，本地开发密码默认 `123456`。本机默认使用 `localhost:5432`；Compose 使用内部 `postgres` 服务地址。 |
 | `RESUME_MCP_URL`、`RESUME_FILE_DIR`、`RESUME_HOST_FILE_DIR` | MCP endpoint、本机简历允许读取的目录和 Compose 宿主机 PDF 目录；Compose 使用内部 MCP endpoint 和只读文件挂载。 |
-| `AGENT_MEMORY_DIR`、`ASYNC_TASK_*` | 本机 memory 资源目录，以及后台 Worker 的轮询间隔、租约和最大尝试次数。 |
+| `AGENT_MEMORY_DIR`、`PROTOCOL_*`、`AGENT_PROTOCOL_URL`、`<BIZ>_MCP_*` | 本机 memory 资源目录；Agent Protocol server（每业务一实例）与 Supervisor 侧协议地址；各业务 MCP 服务自己的 host/port/DSN。 |
+| `SUBAGENT_TOOL_*`、`*_RUN_LIMIT`、`MCP_TOOL_RUN_LIMIT`、`AGENT_RECURSION_LIMIT` | 工具调用护栏（ToolCallLimitMiddleware）与 LangGraph 递归预算。 |
 | `APP_PORT`、`LITELLM_PORT` | Compose 映射到宿主机的 API/LiteLLM 端口，默认 `8000`/`4000`。 |
 
-本机 API 连接 LiteLLM 的默认地址是 `OPENAI_BASE_URL=http://localhost:4000/v1`；Compose 中 app/worker 使用服务名访问 LiteLLM，配置由 `compose.yaml` 覆盖为容器网络地址。默认 LiteLLM model alias 是 `qwen-27b`，需确保 Ollama/vLLM 服务及 `config/litellm/config.yaml` 中的路由匹配。云端模型还需设置对应 provider key。
+本机 API 连接 LiteLLM 的默认地址是 `OPENAI_BASE_URL=http://localhost:4000/v1`；Compose 中 app/agent-server 使用服务名访问 LiteLLM，配置由 `compose.yaml` 覆盖为容器网络地址。默认 LiteLLM model alias 是 `qwen-27b`，需确保 Ollama/vLLM 服务及 `config/litellm/config.yaml` 中的路由匹配。云端模型还需设置对应 provider key。
 
 ## 本机运行 API
 
@@ -73,15 +74,14 @@ docker exec compony-agents-dev-postgres \
 
 ```bash
 curl -fsS http://localhost:8000/healthz
-curl -fsS http://localhost:8000/modules
 curl -fsS http://localhost:8000/agents
 ```
 
-`/healthz` 只确认 API 存活，不会验证模型或数据库。`DATABASE_URL` 默认启用 PostgreSQL checkpoint/store 和持久任务；仅在显式清空该变量时，checkpoint/store 才回退到进程内实现，重启后不保留。完整简历解析和检索还需要 resume MCP，可使用下节的全栈 Compose。
+`/healthz` 只确认 API 存活，不会验证模型或数据库。`DATABASE_URL` 默认启用 PostgreSQL checkpoint/store；仅在显式清空该变量时回退到进程内实现，重启后不保留。完整简历解析和检索还需要 MCP 网关（及可选的协议服务器），使用下节的全栈 Compose。
 
 ## 全栈简历流程
 
-全栈 Compose 启动 Agent API、Worker、resume MCP、PostgreSQL 和 LiteLLM。首次创建 PostgreSQL volume 时，初始化脚本会创建 `agent_platform`；`POSTGRES_DB`（默认 `resumes`）承载简历业务数据。两个库使用同一 PostgreSQL 实例和凭据。旧版 Compose volume 不会自动执行初始化脚本，启动 app 前按本节前述说明补建 `agent_platform`；原有平台表不会自动迁移。`POSTGRES_PASSWORD` 默认是仅供本地开发的 `123456`；共享或部署环境必须设置强密码。默认简历输入目录是 `./data/resumes`，通过 `RESUME_HOST_FILE_DIR` 可更换。把 PDF 放入该目录后，Agent/Worker 仅以只读方式访问。
+全栈 Compose 启动 Agent API（app）、每业务独立的 MCP 服务（如 resume-mcp）、每业务一个的 Agent Protocol server（agent-server）、PostgreSQL 和 LiteLLM。首次创建 PostgreSQL volume 时，初始化脚本会创建 `agent_platform`；`POSTGRES_DB`（默认 `resumes`）承载简历业务数据。两个库使用同一 PostgreSQL 实例和凭据。旧版 Compose volume 不会自动执行初始化脚本，启动 app 前按本节前述说明补建 `agent_platform`；原有平台表不会自动迁移。`POSTGRES_PASSWORD` 默认是仅供本地开发的 `123456`；共享或部署环境必须设置强密码。默认简历输入目录是 `./data/resumes`，通过 `RESUME_HOST_FILE_DIR` 可更换。把 PDF 放入该目录后，Agent/Worker 仅以只读方式访问。
 
 ```bash
 docker compose config --quiet
@@ -112,12 +112,12 @@ curl -N http://localhost:8000/agent \
   }'
 ```
 
-真实简历处理请求还需模型可用，并在 Agent 指令中传入已挂载目录下的 PDF 路径。服务职责和解析/检索数据流见[架构文档](./docs/architecture.md)。
+真实简历处理请求还需模型可用，并在 Agent 指令中传入已挂载目录下的 PDF 路径。服务职责和解析/检索数据流见[架构文档](./architecture.md)。
 
 常用运维命令：
 
 ```bash
-docker compose logs -f app worker resume-mcp litellm
+docker compose logs -f app resume-mcp agent-server litellm
 docker compose down
 ```
 
@@ -149,7 +149,7 @@ CI 使用 `uv sync --locked`，并运行 Ruff、pytest 和 Python package build�
 
 ```bash
 make run-resume-mcp
-make run-worker
+make run-protocol-server
 ```
 
-`resume-mcp` 需要 `RESUME_DATABASE_URL`；Worker 需要 PostgreSQL `DATABASE_URL`，并依赖 LiteLLM/MCP endpoint。两个进程都不是本机 API 快速启动的必需项。
+业务 MCP（如 `resume-mcp`）需要自己的库变量（如 `RESUME_DATABASE_URL`）；`agent-server`（`PROTOCOL_BUSINESS` 选择业务）需要 `DATABASE_URL` 并依赖 LiteLLM/MCP endpoint。两个进程都不是本机 API 快速启动的必需项。

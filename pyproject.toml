@@ -37,9 +37,13 @@ dev = [
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/compony_agents"]
+artifacts = ["src/compony_agents/subagents/**/*.md"]
 
 [tool.hatch.build.targets.sdist]
-artifacts = ["src/compony_agents/config/**"]
+artifacts = [
+    "src/compony_agents/config/**",
+    "src/compony_agents/subagents/**/*.md",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

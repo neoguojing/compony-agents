@@ -11,11 +11,6 @@ app = api.app
 
 
 @pytest.fixture(autouse=True)
-def disable_postgres_for_api_tests(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(get_settings(), "database_url", "")
-
-
-@pytest.fixture(autouse=True)
 def _in_process_persistence(monkeypatch: pytest.MonkeyPatch) -> None:
     # 空 DATABASE_URL 走进程内 checkpoint/store，令端点装配测试不依赖 PostgreSQL。
     monkeypatch.setattr(get_settings(), "database_url", "")
@@ -40,36 +35,46 @@ def test_agui_endpoint_requires_configured_bearer_token(monkeypatch) -> None:
     assert response.status_code == 422
 
 
-def test_agui_endpoint_allows_configured_browser_origin() -> None:
-    response = TestClient(app).options(
+def test_agui_cors_follows_configured_origins() -> None:
+    # 断言与当前生效配置自洽，不再把 .env 的具体取值写死进测试。
+    configured = get_settings().agui_allowed_origins
+    client = TestClient(app)
+    origin = configured.split(",")[0].strip() if configured and configured != "*" else "http://any"
+    response = client.options(
         "/agent",
         headers={
-            "Origin": "http://localhost:3000",
+            "Origin": origin,
             "Access-Control-Request-Method": "POST",
             "Access-Control-Request-Headers": "authorization,content-type",
         },
     )
 
     assert response.status_code == 200
-    assert response.headers["access-control-allow-origin"] == "http://localhost:3000"
+    allow_origin = response.headers["access-control-allow-origin"]
+    if configured == "*":
+        assert allow_origin == "*"
+    else:
+        assert allow_origin == origin
 
 
-def test_agents_endpoint_reports_enabled_domain_and_workflow_subagents(
-    monkeypatch,
+def test_agents_endpoint_reports_enabled_business_and_subagents(
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    config_dir = Path(api.__file__).parent / "config"
+    subagents_dir = Path(api.__file__).parent / "subagents"
     monkeypatch.setattr(
         api,
         "get_settings",
-        lambda: SimpleNamespace(
-            module_config_dir=config_dir / "modules",
-            agent_config_dir=config_dir / "domains",
-            enabled_modules="*",
-        ),
+        lambda: SimpleNamespace(agent_config_dir=subagents_dir, enabled_subagents="*"),
     )
 
-    [resume] = api.list_agents()["agents"]
+    payload = api.list_agents()
+    [resume] = payload["agents"]
 
     assert resume["domain"] == "resume"
     assert resume["subagents"] == ["resume_parser", "resume_batch_parser"]
     assert "recruiter-memory" in resume["skills"]
+    assert payload["async_subagents"]["resume"] == [
+        "resume-async-pdf-parse",
+        "resume-async-batch-parse",
+    ]
+    assert payload["registered_businesses"] == ["resume"]

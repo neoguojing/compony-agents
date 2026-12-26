@@ -4,14 +4,14 @@
 
 ## 认证
 
-所有调用带 `Authorization: Bearer <LITELLM_MASTER_KEY>`（`general_settings.master_key`）。app/worker 与本机开发共用同一 key。
+所有调用带 `Authorization: Bearer <LITELLM_MASTER_KEY>`（`general_settings.master_key`）。app/agent-server 与本机开发共用同一 key。
 
 ## 接口面
 
 | 路径 | 协议 | 用途 |
 | --- | --- | --- |
-| `/v1/chat/completions` 等 | OpenAI 兼容 | Agent 与 PDF workflow 的模型调用入口（`OPENAI_BASE_URL` 指向 `/v1`） |
-| `/resume_mcp/mcp` | MCP Streamable HTTP | 代理到 `http://resume-mcp:8002/mcp`（`mcp_servers.resume_mcp`），app/worker 经此访问简历工具 |
+| `/v1/chat/completions` 等 | OpenAI 兼容 | Supervisor、领域 Agent 与 PDF workflow（app/agent-server 进程）的模型调用入口（`OPENAI_BASE_URL` 指向 `/v1`） |
+| `/resume_mcp/mcp` | MCP Streamable HTTP | 代理到 `http://resume-mcp:8002/mcp`（`mcp_servers.resume_mcp`，每业务一条上游），app/agent-server 经此访问简历工具 |
 | `/health/liveliness` | HTTP | Compose healthcheck 使用 |
 
 ## 模型别名表（config.yaml 实际内容）

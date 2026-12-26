@@ -11,14 +11,15 @@
 | POST | `/agent` | 可选 Bearer | AG-UI 主 Agent 运行端点，SSE 事件流 |
 | GET | `/agent/health` | 无 | AG-UI 适配器自带健康探测 |
 | GET | `/healthz` | 无 | 存活检查；不触发模型调用、不探测数据库 |
-| GET | `/agents` | 无 | 已启用领域的 Agent/SubAgent/Skill 发现结果 |
-| GET | `/modules` | 无 | 已启用模块 manifest |
+| GET | `/agents` | 无 | 业务 Agent / 同步 subagent / skills / async_subagents 发现结果 |
 | GET | `/docs` / `/openapi.json` | 无 | FastAPI 运行时 Swagger UI / schema |
+
+> 旧的 `/modules` 端点随业务 manifest 层一并移除；业务声明改由 `subagents/registry.py` 提供，`/agents` 返回 `registered_businesses` 与每业务的 `async_subagents`。
 
 ## 认证与 CORS
 
 - `AGUI_API_KEY` 非空时，仅 `/agent` 路径要求 `Authorization: Bearer <AGUI_API_KEY>`（恒定时间比较，`agui.py:19-24`），失败返回 `401 {"detail": "Invalid AG-UI bearer token"}`；`OPTIONS` 预检放行。未配置则该端点无认证——部署环境必须设置。
-- CORS 由 `AGUI_ALLOWED_ORIGINS` 控制（默认 `http://localhost:3000`），允许方法 `GET/POST/OPTIONS`，允许头 `Authorization/Content-Type/Accept`。
+- CORS 由 `AGUI_ALLOWED_ORIGINS` 控制（默认 `http://localhost:4173`），允许方法 `GET/POST/OPTIONS`，允许头 `Authorization/Content-Type/Accept`。
 
 ## POST /agent — AG-UI 运行端点
 
@@ -38,7 +39,7 @@
 
 - `Accept: text/event-stream`，响应为 AG-UI 标准 SSE 事件流（run 生命周期、文本增量、工具调用、状态快照等），由 `ag-ui-langgraph` 适配器映射主 Agent 的 LangGraph 事件。
 - 会话状态按 `threadId` 经 PostgreSQL `PostgresSaver` checkpoint 持久化，同 `threadId` 续聊可恢复；`DATABASE_URL` 置空时为进程内存储。
-- 后台任务的 owner 取自 `configurable.user_id`，缺省回退 `thread_id`（`platform/tasks/tools.py:_owner_id`），因此用同一 `threadId` 才能查询自己提交的任务。
+- 长任务通过 deepagents 原生 `start_async_task`/`check_async_task` 等工具提交到业务专属的 Agent Protocol server（见 [agent-protocol.md](./agent-protocol.md)）；thread/checkpoint 仍按 `threadId` 归集。
 
 curl smoke test（完整场景见 [PDF 测试指南](../testing-pdf.md)）：
 

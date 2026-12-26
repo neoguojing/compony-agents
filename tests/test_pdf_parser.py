@@ -6,7 +6,7 @@ import pytest
 from langchain_core.messages import HumanMessage
 from langgraph.checkpoint.memory import InMemorySaver
 
-from compony_agents.domains.pdf_parser import (
+from compony_agents.subagents.resume.pdf_parser import (
     ParsedPDFDocument,
     create_pdf_parser_graph,
     create_pdf_parser_subagent,
@@ -153,6 +153,31 @@ async def test_graph_rejects_files_outside_configured_root(tmp_path: Path) -> No
 
     with pytest.raises(ValueError, match="under the configured directory"):
         await graph.ainvoke({"file_path": str(path)})
+
+
+@pytest.mark.asyncio
+async def test_subagent_reports_guard_failures_as_structured_result(tmp_path: Path) -> None:
+    # Regression: a rejected path (out of root / missing file) must return a
+    # "failed" JSON message instead of raising through the supervisor run.
+    allowed_root = tmp_path / "resumes"
+    allowed_root.mkdir()
+    outside = _write_pdf_marker(tmp_path)
+    subagent = create_pdf_parser_subagent(
+        model=FakeModel([]),  # type: ignore[arg-type]
+        repository=FakeRepository(),
+        allowed_file_root=allowed_root,
+    )
+
+    result = await subagent["runnable"].ainvoke({"messages": [HumanMessage(content=str(outside))]})
+    response = json.loads(result["messages"][0].content)
+    assert response["status"] == "failed"
+    assert "configured directory" in response["validation_errors"][0]
+    assert response["document_id"] is None
+
+    missing = await subagent["runnable"].ainvoke(
+        {"messages": [HumanMessage(content=str(allowed_root / "ghost.pdf"))]}
+    )
+    assert json.loads(missing["messages"][0].content)["status"] == "failed"
 
 
 @pytest.mark.asyncio

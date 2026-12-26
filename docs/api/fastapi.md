@@ -51,15 +51,6 @@ operationId: `healthz_healthz_get`
 | --- | --- |
 | 200 | Successful Response `application/json` → object |
 
-### GET `/modules`
-
-List Modules  
-operationId: `list_modules_modules_get`
-
-| 响应 | 模型 |
-| --- | --- |
-| 200 | Successful Response `application/json` → object |
-
 ## Data Models
 
 ### `ActivityMessage`
