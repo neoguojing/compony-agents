@@ -8,6 +8,7 @@ from langchain_core.language_models import BaseChatModel
 from langgraph.types import Checkpointer
 
 from compony_agents.settings import get_settings
+from compony_agents.subagents.resume import config
 from compony_agents.subagents.resume.agent import create_resume_subagents
 from compony_agents.subagents.resume.parser import create_resume_parser_graph
 
@@ -20,15 +21,16 @@ def create_resume_task_handlers(
 ) -> dict[str, TaskHandler]:
     """Create the resume PDF and batch handlers used by the shared task worker."""
     settings = get_settings()
+    allowed_file_root = config.file_dir(settings)
     resume_graph = create_resume_parser_graph(
         model=model,
         checkpointer=checkpointer,
-        allowed_file_root=settings.resume_file_dir,
+        allowed_file_root=allowed_file_root,
     )
     resume_subagents = create_resume_subagents(
         model=model,
         checkpointer=checkpointer,
-        allowed_file_root=settings.resume_file_dir,
+        allowed_file_root=allowed_file_root,
     )
     batch_parser = next(
         subagent["runnable"]

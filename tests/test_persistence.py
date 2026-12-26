@@ -7,6 +7,7 @@ import pytest
 from compony_agents.agents.dynamic import create_send_fanout_subagent
 from compony_agents.agents.memory import create_memory_tools
 from compony_agents.settings import Settings
+from compony_agents.subagents.resume import config as resume_config
 
 
 def test_settings_default_to_subagents_and_protocol_services() -> None:
@@ -14,8 +15,10 @@ def test_settings_default_to_subagents_and_protocol_services() -> None:
 
     assert settings.database_url.startswith("postgresql://")
     assert settings.database_url.rsplit("/", 1)[-1] == "agent_platform"
-    assert settings.resume_database_url.rsplit("/", 1)[-1] == "resumes"
-    assert settings.database_url != settings.resume_database_url
+    # Business DSN defaults now live with the business (config.DEFAULTS), not
+    # in platform Settings; the business DB stays separate from the platform DB.
+    assert resume_config.DEFAULTS["database_url"].rsplit("/", 1)[-1] == "resumes"
+    assert settings.database_url != resume_config.DEFAULTS["database_url"]
     # Businesses are discovered from the in-package subagents directory.
     assert settings.agent_config_dir.name == "subagents"
     assert settings.protocol_business == "resume"

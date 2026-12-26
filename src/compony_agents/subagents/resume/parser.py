@@ -9,6 +9,7 @@ from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import Checkpointer
 
 from compony_agents.settings import get_settings
+from compony_agents.subagents.resume import config
 from compony_agents.subagents.resume.mcp_repository import MCPResumeRepository
 from compony_agents.subagents.resume.models import ResumeCreate
 from compony_agents.subagents.resume.pdf_parser.workflow import (
@@ -35,7 +36,7 @@ def create_resume_parser_graph(
     """Create a resume PDF graph that inserts valid records through the resume MCP API."""
     settings = get_settings()
     repository = MCPResumeRepository(
-        mcp_url or settings.resume_mcp_url,
+        mcp_url or config.mcp_url(settings),
         headers={"x-litellm-api-key": f"Bearer {settings.litellm_master_key}"},
     )
     return create_pdf_parser_graph(
@@ -67,7 +68,7 @@ def create_resume_parser_subagent(
     """Build the async resume subagent that saves parsed records through MCP."""
     settings = get_settings()
     repository = MCPResumeRepository(
-        mcp_url or settings.resume_mcp_url,
+        mcp_url or config.mcp_url(settings),
         headers={"x-litellm-api-key": f"Bearer {settings.litellm_master_key}"},
     )
     return create_pdf_parser_subagent(

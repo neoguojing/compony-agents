@@ -10,22 +10,26 @@ Implements exactly the endpoints the LangGraph SDK drives from
     GET  /threads/{thread_id}
     POST /threads/{thread_id}/runs/{run_id}/cancel
 
-Business dispatch: each run carries ``assistant_id``; the registry maps it to
-a per-business graph handler ``async (payload, thread_id) -> result``. One
-server instance serves one business (``PROTOCOL_BUSINESS``), and its handlers
-are the same graphs the sync domain subagents run in-process.
+Business dispatch: each run carries ``assistant_id`` (namespaced
+``<biz>.<workflow>``); the registry maps it to a graph handler
+``async (payload, thread_id) -> result``. One instance serves the businesses
+selected by ``PROTOCOL_BUSINESSES`` (ids or ``*``) — isolated per business or
+multi-tenant — and its handlers are the same graphs the sync domain subagents
+run in-process.
 """
 
 import asyncio
 import json
 import uuid
-from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
+from types import ModuleType
 from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 
 from compony_agents.protocol_server.store import ProtocolStore
+from compony_agents.subagents import spec as subagent_spec
 
 RunHandler = Callable[[dict[str, Any], str], Awaitable[Any]]
 # run_id -> executor task, enabling true cancellation (upstream example only
@@ -174,22 +178,43 @@ def create_app(
     return app
 
 
+def build_handler_registry(
+    businesses: Sequence[ModuleType],
+    handlers_for: Callable[[ModuleType], Mapping[str, RunHandler]],
+) -> dict[str, RunHandler]:
+    """Merge hosted businesses into one assistant registry, rejecting any drift.
+
+    One instance may host several businesses, so two things must hold before the first
+    run: each business serves exactly the background graph ids it declares
+    (``spec.validate_task_handlers``), and no assistant id is claimed twice. Both are
+    startup errors here rather than a mid-run ``Unknown assistant`` for the user.
+    """
+    registry: dict[str, RunHandler] = {}
+    for business in businesses:
+        handlers = dict(handlers_for(business))
+        subagent_spec.validate_task_handlers(business, handlers)
+        for graph_id, handler in handlers.items():
+            if graph_id in registry:
+                raise RuntimeError(
+                    f"assistant_id {graph_id!r} is claimed by two hosted businesses; "
+                    f"graph ids must be namespaced '<biz>.<workflow>'."
+                )
+            registry[graph_id] = handler
+    return registry
+
+
 def build_production_app() -> FastAPI:
-    """One protocol server instance per business (PROTOCOL_BUSINESS selects it)."""
+    """Protocol server instance hosting PROTOCOL_BUSINESSES (one or many)."""
     from langchain_openai import ChatOpenAI
 
     from compony_agents.persistence import get_postgres_resources
     from compony_agents.settings import get_settings
-    from compony_agents.subagents.registry import BUSINESSES
+    from compony_agents.subagents.registry import protocol_businesses
 
     settings = get_settings()
     if not settings.database_url:
         raise RuntimeError("The protocol server requires DATABASE_URL (platform database).")
-    business_name = getattr(settings, "protocol_business", "resume")
-    business = BUSINESSES.get(business_name)
-    if business is None:
-        known = ", ".join(sorted(BUSINESSES)) or "(none)"
-        raise RuntimeError(f"PROTOCOL_BUSINESS {business_name!r} is not registered. Known: {known}")
+    businesses = protocol_businesses(settings)
     resources = get_postgres_resources(settings.database_url)
     store = ProtocolStore(resources.async_pool)
     registry: dict[str, RunHandler] = {}
@@ -208,7 +233,12 @@ def build_production_app() -> FastAPI:
             base_url=settings.openai_base_url,
             **chat_kwargs,
         )
-        registry.update(business.task_handlers(model, resources.checkpointer))
+        registry.update(
+            build_handler_registry(
+                businesses,
+                lambda business: business.task_handlers(model, resources.checkpointer),
+            )
+        )
         try:
             yield
         finally:

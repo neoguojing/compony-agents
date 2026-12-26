@@ -3,6 +3,7 @@ import time
 from contextlib import contextmanager
 from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
 
 from compony_agents.protocol_server.server import create_app, extract_user_payload
@@ -206,3 +207,58 @@ def test_extract_user_payload_shapes() -> None:
         }
     )
     assert parts == {"file_path": "/data/x.pdf"}
+
+
+def test_handler_registry_merges_several_businesses() -> None:
+    """One carrier instance hosting many businesses (multi-tenant deployment)."""
+    from types import SimpleNamespace
+
+    from compony_agents.protocol_server.server import build_handler_registry
+    from compony_agents.subagents.spec import SubagentSpec
+
+    def business(name: str, graph: str) -> SimpleNamespace:
+        return SimpleNamespace(
+            NAME=name,
+            SUBAGENTS=[SubagentSpec(name=graph, description=f"{name} {graph}.", background=True)],
+            task_handlers=lambda model, checkpointer: {f"{name}.{graph}": lambda *a: None},
+        )
+
+    registry = build_handler_registry(
+        [business("resume", "parse"), business("talent", "parse")],
+        lambda module: module.task_handlers(None, None),
+    )
+
+    # Namespaced ids keep the two same-named workflows apart in one registry.
+    assert sorted(registry) == ["resume.parse", "talent.parse"]
+
+
+def test_handler_registry_rejects_an_unnamespaced_collision() -> None:
+    from types import SimpleNamespace
+
+    from compony_agents.protocol_server.server import build_handler_registry
+
+    legacy = [
+        SimpleNamespace(NAME="resume", task_handlers=lambda m, c: {"parse": lambda *a: None}),
+        SimpleNamespace(NAME="talent", task_handlers=lambda m, c: {"parse": lambda *a: None}),
+    ]
+
+    # Businesses predating the spec layer can still collide; that must be a startup
+    # error, not one business silently shadowing another's runs.
+    with pytest.raises(RuntimeError, match="claimed by two hosted businesses"):
+        build_handler_registry(legacy, lambda module: module.task_handlers(None, None))
+
+
+def test_handler_registry_requires_declared_backgrounds_to_be_hosted() -> None:
+    from types import SimpleNamespace
+
+    from compony_agents.protocol_server.server import build_handler_registry
+    from compony_agents.subagents.spec import SubagentSpec
+
+    module = SimpleNamespace(
+        NAME="talent",
+        SUBAGENTS=[SubagentSpec(name="scan", description="Scans.", background=True)],
+        task_handlers=lambda model, checkpointer: {},
+    )
+
+    with pytest.raises(RuntimeError, match="declared but not provided: talent.scan"):
+        build_handler_registry([module], lambda item: item.task_handlers(None, None))

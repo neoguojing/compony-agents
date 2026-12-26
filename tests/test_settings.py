@@ -1,7 +1,9 @@
+from pathlib import Path
+
 import pytest
 from pydantic import ValidationError
 
-from compony_agents.settings import Settings
+from compony_agents.settings import BusinessConfig, Settings
 
 
 @pytest.mark.parametrize(
@@ -23,5 +25,44 @@ def test_protocol_service_defaults() -> None:
     settings = Settings(_env_file=None)
 
     assert settings.protocol_business == "resume"
+    assert settings.protocol_businesses == ""
+    assert settings.protocol_shared_url == ""
     assert settings.protocol_server_port == 2024
     assert settings.enabled_subagents == "*"
+
+
+def test_business_config_resolves_env_namespace(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("TALENT_MCP_URL", "http://talent-mcp:8002/mcp")
+    monkeypatch.setenv("TALENT_FILE_DIR", "/var/lib/talent")
+    config = BusinessConfig("talent")
+
+    assert config.get("mcp_url", "http://fallback") == "http://talent-mcp:8002/mcp"
+    assert config.get_path("file_dir") == Path("/var/lib/talent")
+    # Unknown keys fall back to the caller-provided default.
+    assert config.get("database_url", "sqlite://") == "sqlite://"
+    # Another business never sees this namespace.
+    assert BusinessConfig("other").get("mcp_url") == ""
+
+
+def test_business_protocol_url_resolution_order(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("RESUME_PROTOCOL_URL", raising=False)
+    monkeypatch.delenv("TALENT_PROTOCOL_URL", raising=False)
+    monkeypatch.delenv("PROTOCOL_SHARED_URL", raising=False)
+    settings = Settings(
+        _env_file=None,
+        agent_protocol_url="http://global:2024",
+        protocol_shared_url="",
+    )
+
+    # No per-business config -> global AGENT_PROTOCOL_URL (backward compatible).
+    assert settings.business_protocol_url("resume") == "http://global:2024"
+
+    # PROTOCOL_SHARED_URL (one multi-tenant server) wins over the global default.
+    shared = Settings(_env_file=None, agent_protocol_url="http://global:2024")
+    shared.protocol_shared_url = "http://shared:2024"
+    assert shared.business_protocol_url("resume") == "http://shared:2024"
+
+    # Per-business <BIZ>_PROTOCOL_URL wins over everything (isolated instances).
+    monkeypatch.setenv("TALENT_PROTOCOL_URL", "http://talent-agent:2025")
+    assert shared.business_protocol_url("talent") == "http://talent-agent:2025"
+    assert shared.business_protocol_url("resume") == "http://shared:2024"

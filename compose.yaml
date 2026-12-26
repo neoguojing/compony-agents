@@ -17,7 +17,7 @@ services:
       AGENT_RECURSION_LIMIT: ${AGENT_RECURSION_LIMIT:-60}
       OPENAI_BASE_URL: ${LITELLM_BASE_URL:-http://litellm:4000/v1}
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:-local-dev-master-key-change-this}
-      AGUI_AGENT_DOMAIN: ${AGUI_AGENT_DOMAIN:-resume}
+      AGUI_AGENT_DOMAIN: ${AGUI_AGENT_DOMAIN:-}
       AGUI_API_KEY: ${AGUI_API_KEY:-}
       AGUI_ALLOWED_ORIGINS: ${AGUI_ALLOWED_ORIGINS:-*}
       DATABASE_URL: postgresql://${POSTGRES_USER:-admin}:${POSTGRES_PASSWORD:-123456}@postgres:5432/agent_platform

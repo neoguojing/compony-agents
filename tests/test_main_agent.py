@@ -164,14 +164,18 @@ def _fake_business(
     business_tools: list | None = None,
     workflows: list | None = None,
     async_specs: list | None = None,
+    subagents: list | None = None,
 ) -> SimpleNamespace:
-    return SimpleNamespace(
+    module = SimpleNamespace(
         NAME=name,
         WORKFLOW_SUBAGENTS={"x.pdf": "x_parser"},
         tools=lambda settings: list(business_tools or []),
         workflow_subagents=lambda model, checkpointer=None: list(workflows or []),
         async_subagents=lambda settings: list(async_specs or []),
     )
+    if subagents is not None:
+        module.SUBAGENTS = subagents
+    return module
 
 
 def _patch_supervisor(monkeypatch: pytest.MonkeyPatch, settings: SimpleNamespace) -> dict:
@@ -342,3 +346,90 @@ def test_create_main_graph_enforces_unique_subagent_names(
 
     with pytest.raises(ValueError, match="unique"):
         main_agent.create_main_graph(additional_subagents=[duplicate])
+
+
+def _two_business_settings(tmp_path, **overrides):  # pragma: no cover - test helper
+    return SimpleNamespace(
+        agent_config_dir=tmp_path,
+        litellm_master_key="test-key",
+        openai_base_url="http://localhost/v1",
+        openai_model="test-model",
+        database_url="",
+        **overrides,
+    )
+
+
+def test_create_main_graph_routes_multi_business_without_a_favoured_domain(
+    tmp_path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """AGUI_AGENT_DOMAIN unset must not silently pick one business out of several.
+
+    The single-business default ("resume") made the supervisor biased toward a domain
+    that later deployments may not even enable; with no preference the routing is left to
+    each business's DESCRIPTION.
+    """
+    settings = _two_business_settings(tmp_path, agui_agent_domain="")
+    captured = _patch_supervisor(monkeypatch, settings)
+    monkeypatch.setattr(
+        main_agent,
+        "create_domain_subagents",
+        lambda **kwargs: (
+            captured.update(kwargs)
+            or [
+                {"name": "billing", "description": "Billing"},
+                {"name": "shipping", "description": "Shipping"},
+            ]
+        ),
+    )
+    monkeypatch.setattr(
+        main_agent,
+        "enabled_businesses",
+        lambda _settings: [_fake_business("billing"), _fake_business("shipping")],
+    )
+
+    main_agent.create_main_graph()
+
+    assert "starting point" not in captured["system_prompt"]
+    assert captured["enabled_domains"] == ["billing", "shipping"]
+    # Both businesses still reach the supervisor as domain agents.
+    assert [entry["name"] for entry in captured["subagents"]] == ["billing", "shipping"]
+
+
+def test_create_main_graph_prefers_the_only_business_when_nothing_is_configured(
+    tmp_path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = _two_business_settings(tmp_path, agui_agent_domain="")
+    captured = _patch_supervisor(monkeypatch, settings)
+    monkeypatch.setattr(
+        main_agent, "create_domain_subagents", lambda **_: [{"name": "resume", "description": "x"}]
+    )
+    monkeypatch.setattr(
+        main_agent, "enabled_businesses", lambda _settings: [_fake_business("resume")]
+    )
+
+    main_agent.create_main_graph()
+
+    assert "`resume` specialist as a starting point" in captured["system_prompt"]
+
+
+def test_create_main_graph_checks_declared_subagents_against_built_graphs(
+    tmp_path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A business that declares a graph it does not build must fail at assembly."""
+    from compony_agents.subagents.spec import SubagentSpec
+
+    settings = _two_business_settings(tmp_path, agui_agent_domain="billing")
+    _patch_supervisor(monkeypatch, settings)
+    monkeypatch.setattr(main_agent, "create_domain_subagents", lambda **_: [])
+    declared = [SubagentSpec(name="intake", description="Runs intake.", mode="workflow")]
+    monkeypatch.setattr(
+        main_agent,
+        "enabled_businesses",
+        lambda _settings: [_fake_business("billing", subagents=declared, workflows=[])],
+    )
+
+    with pytest.raises(RuntimeError, match="declared but not provided: intake"):
+        main_agent.create_main_graph()

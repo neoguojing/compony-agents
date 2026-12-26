@@ -8,6 +8,7 @@ from typing import Any
 from mcp.server.fastmcp import FastMCP
 
 from compony_agents.settings import get_settings
+from compony_agents.subagents.resume import config
 from compony_agents.subagents.resume.mcp.store import PostgresResumeStore
 from compony_agents.subagents.resume.models import ResumeCreate, ResumeUpdate
 
@@ -26,7 +27,7 @@ def _store_for_dsn(dsn: str) -> PostgresResumeStore:
 
 
 def _store() -> PostgresResumeStore:
-    return _store_for_dsn(get_settings().resume_database_url)
+    return _store_for_dsn(config.database_url(get_settings()))
 
 
 def create_resume(resume: ResumeCreate) -> dict[str, Any]:

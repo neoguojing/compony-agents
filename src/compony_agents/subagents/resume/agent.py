@@ -9,6 +9,7 @@ from langgraph.types import Checkpointer
 
 from compony_agents.agents.dynamic import create_send_fanout_subagent
 from compony_agents.settings import get_settings
+from compony_agents.subagents.resume import config
 from compony_agents.subagents.resume.parser import (
     create_resume_parser_graph,
     create_resume_parser_subagent,
@@ -23,7 +24,7 @@ def create_resume_subagents(
     allowed_file_root: Path | None = None,
 ) -> list[CompiledSubAgent]:
     """Create the resume PDF workflow and bounded batch parser subagents."""
-    allowed_file_root = allowed_file_root or get_settings().resume_file_dir
+    allowed_file_root = allowed_file_root or config.file_dir(get_settings())
     parser = create_resume_parser_subagent(
         model=model,
         checkpointer=checkpointer,

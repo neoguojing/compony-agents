@@ -6,6 +6,7 @@ mcp/), implement this module's surface, and register it in
 read everything from here; there is no separate manifest layer.
 """
 
+import sys
 from typing import Any
 
 from deepagents import AsyncSubAgent, CompiledSubAgent
@@ -14,35 +15,52 @@ from langgraph.types import Checkpointer
 
 from compony_agents.agents.mcp import create_mcp_proxy_tool
 from compony_agents.agents.memory import create_memory_tools
+from compony_agents.subagents import backends, spec
+from compony_agents.subagents.resume import config
 from compony_agents.subagents.resume.agent import create_resume_subagents
 from compony_agents.subagents.resume.tasks import create_resume_task_handlers
+from compony_agents.subagents.spec import SubagentSpec
 
-NAME = "resume"
+NAME = config.NAME
 DESCRIPTION = "Resume intake, parsing, search, and candidate management."
 
 # Prompt/skills discovery: agent.md + skills/ live in this business directory.
 MEMORY_ENABLED = True
 
-# Sync workflow graphs mounted inside the resume domain agent (LangGraph compiled).
-WORKFLOW_SUBAGENTS: dict[str, str] = {
-    "resume.pdf_parse": "resume_parser",
-    "resume.batch_parse": "resume_batch_parser",
-}
-
-# Async assistants hosted on THIS business's dedicated protocol server instance.
-# graph_id == workflow id; the protocol server registers the same handlers.
-ASYNC_ASSISTANTS: list[dict[str, str]] = [
-    {
-        "name": "resume-async-pdf-parse",
-        "description": "Parse one resume PDF in the background and store the candidate.",
-        "graph_id": "resume.pdf_parse",
-    },
-    {
-        "name": "resume-async-batch-parse",
-        "description": "Batch-parse resume PDFs in the background with per-item results.",
-        "graph_id": "resume.batch_parse",
-    },
+# THE business declaration (docs/business-model.md A1/A4): one entry per capability,
+# each stating how it executes. WORKFLOW_SUBAGENTS / ASYNC_ASSISTANTS below are derived
+# views, never hand-edited — the two-hand-written-tables failure mode is what a second
+# business would have hit.
+SUBAGENTS: list[SubagentSpec] = [
+    SubagentSpec(
+        name="resume_parser",
+        description="Parse one resume PDF into a validated candidate record.",
+        mode="workflow",  # deterministic DAG: extract → validate → guard → store
+        background=True,
+        graph_id="resume.pdf_parse",
+        async_name="resume-async-pdf-parse",
+        async_description="Parse one resume PDF in the background and store the candidate.",
+    ),
+    SubagentSpec(
+        name="resume_batch_parser",
+        description="Batch-parse resume PDFs with bounded concurrent fan-out.",
+        # Declared workflow, not dynamic: today this is a hand-compiled Send fan-out
+        # (agents/dynamic.py). P2 replaces it with deepagents native dynamic subagents
+        # (interpreter-dispatched task()) per docs/business-model.md, and only then
+        # flips to mode="dynamic" — a declaration must describe what actually runs.
+        mode="workflow",
+        background=True,
+        graph_id="resume.batch_parse",
+        async_name="resume-async-batch-parse",
+        async_description="Batch-parse resume PDFs in the background with per-item results.",
+    ),
 ]
+
+# graph_id -> subagent name for the compiled sync graphs nested in the domain agent.
+WORKFLOW_SUBAGENTS: dict[str, str] = spec.workflow_map(NAME, SUBAGENTS)
+# Background declarations; the carrier is resolved by subagents.backends, so this
+# business does not know (or care) that the default carrier is the protocol server.
+ASYNC_ASSISTANTS: list[dict[str, str]] = spec.async_assistants(NAME, SUBAGENTS)
 
 # MCP: the business's own standalone MCP server (independent compose service),
 # fronted by LiteLLM; the domain agent only sees the allowlisted tool names.
@@ -57,10 +75,10 @@ MCP_TOOLS = [
 
 
 def mcp_connection(settings: Any) -> dict[str, Any]:
-    """MCP connection declaration (typed settings resolve env vars; no config file)."""
+    """MCP connection declaration (``RESUME_MCP_URL`` env namespace; no config file)."""
     return {
         "transport": "streamable_http",
-        "url": getattr(settings, "resume_mcp_url", ""),
+        "url": config.mcp_url(settings),
         "headers": {"x-litellm-api-key": f"Bearer {getattr(settings, 'litellm_master_key', '')}"},
     }
 
@@ -91,22 +109,12 @@ def task_handlers(
 
 
 def async_subagents(settings: Any) -> list[AsyncSubAgent]:
-    """AsyncSubAgent specs consumed by the supervisor (deepagents native form)."""
-    url = getattr(settings, "agent_protocol_url", "") or ""
-    specs: list[AsyncSubAgent] = []
-    for assistant in ASYNC_ASSISTANTS:
-        spec: dict[str, Any] = {
-            "name": assistant["name"],
-            "description": assistant["description"],
-            "graph_id": assistant["graph_id"],
-        }
-        if url:
-            spec["url"] = url
-        api_key = getattr(settings, "protocol_api_key", "") or ""
-        if api_key:
-            spec["headers"] = {"Authorization": f"Bearer {api_key}"}
-        specs.append(spec)  # type: ignore[arg-type]
-    return specs
+    """AsyncSubAgent specs consumed by the supervisor (deepagents native form).
+
+    Thin delegation: which carrier runs the work, and at which endpoint, is the
+    platform's answer (``subagents.backends``), not this business's.
+    """
+    return backends.build_async_subagents(sys.modules[__name__], settings)  # type: ignore[return-value]
 
 
 def build_mcp_server() -> Any:

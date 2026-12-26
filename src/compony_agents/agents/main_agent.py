@@ -17,7 +17,8 @@ from compony_agents.agents.registry import load_agent
 from compony_agents.agents.runtime import create_domain_subagents
 from compony_agents.persistence import get_postgres_resources
 from compony_agents.settings import get_settings
-from compony_agents.subagents.registry import enabled_businesses
+from compony_agents.subagents import spec as subagent_spec
+from compony_agents.subagents.registry import enabled_businesses, validate_business_services
 
 MAIN_AGENT_PROMPT = """\
 You are the general-purpose main agent and supervisor for a multi-domain agent platform.
@@ -43,21 +44,30 @@ def create_main_graph(
 ) -> CompiledStateGraph:
     settings = get_settings()
     businesses = enabled_businesses(settings)
+    validate_business_services(businesses, settings)
     business_domains = [business.NAME for business in businesses]
-    configured_domain = getattr(settings, "agui_agent_domain", None)
+    configured_domain = getattr(settings, "agui_agent_domain", "") or ""
     if domain is not None:
         selected_domain = domain
-    elif configured_domain in business_domains or not business_domains:
-        selected_domain = configured_domain or ""
-    else:
+    elif configured_domain and (configured_domain in business_domains or not business_domains):
+        selected_domain = configured_domain
+    elif len(business_domains) == 1:
+        # The only enabled business is the only possible starting point.
         selected_domain = business_domains[0]
-    if business_domains and selected_domain not in business_domains:
+    else:
+        # No preferred domain: with several businesses the supervisor routes on each
+        # business's own DESCRIPTION instead of quietly favouring one of them.
+        # AGUI_AGENT_DOMAIN is the lever that restores a preference.
+        selected_domain = ""
+    if business_domains and selected_domain and selected_domain not in business_domains:
         raise LookupError(f"Domain {selected_domain!r} is not an enabled business.")
-    load_agent(config_dir or settings.agent_config_dir, selected_domain)
-    system_prompt = MAIN_AGENT_PROMPT + (
-        f"\nUse the `{selected_domain}` specialist as a starting point when relevant; "
-        "other configured specialists remain available."
-    )
+    system_prompt = MAIN_AGENT_PROMPT
+    if selected_domain:
+        load_agent(config_dir or settings.agent_config_dir, selected_domain)
+        system_prompt += (
+            f"\nUse the `{selected_domain}` specialist as a starting point when relevant; "
+            "other configured specialists remain available."
+        )
     chat_kwargs: dict[str, object] = {}
     if getattr(settings, "model_disable_thinking", True):
         chat_kwargs["extra_body"] = {"think": False}
@@ -98,12 +108,16 @@ def create_main_graph(
     workflow_subagents_by_domain: dict[str, list[CompiledSubAgent]] = {}
     for business in businesses:
         selected_domain_tools.setdefault(business.NAME, []).extend(business.tools(settings))
-        workflow_subagents_by_domain[business.NAME] = business.workflow_subagents(
+        built = business.workflow_subagents(
             model,
             checkpointer=(
                 checkpointer or (resources.checkpointer if resources is not None else None)
             ),
         )
+        workflow_subagents_by_domain[business.NAME] = built
+        # The business may not promise graphs it does not build (or build graphs it
+        # never declared): with several businesses this drift is invisible in the UI.
+        subagent_spec.validate_sync_graphs(business, {item["name"] for item in built})
 
     subagents: list[SubAgent | CompiledSubAgent | AsyncSubAgent] = [
         *create_domain_subagents(

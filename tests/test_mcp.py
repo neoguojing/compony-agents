@@ -1,8 +1,7 @@
-from types import SimpleNamespace
-
 import pytest
 
 from compony_agents.agents.mcp import create_mcp_proxy_tool
+from compony_agents.settings import Settings
 from compony_agents.subagents.resume import business
 
 VALID_CONFIG = {
@@ -12,22 +11,18 @@ VALID_CONFIG = {
 }
 
 
-def test_resume_business_declares_its_mcp_connection() -> None:
-    settings = SimpleNamespace(
-        resume_mcp_url="http://litellm.test:4000/resume_mcp/mcp",
-        litellm_master_key="test-key",
-    )
+def test_resume_business_declares_its_mcp_connection(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("RESUME_MCP_URL", VALID_CONFIG["url"])
+    settings = Settings(_env_file=None, litellm_master_key="test-key")
 
     config = business.mcp_connection(settings)
 
     assert config == VALID_CONFIG
 
 
-def test_resume_tools_include_mcp_proxy_with_allowlist() -> None:
-    settings = SimpleNamespace(
-        resume_mcp_url=VALID_CONFIG["url"],
-        litellm_master_key="test-key",
-    )
+def test_resume_tools_include_mcp_proxy_with_allowlist(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("RESUME_MCP_URL", VALID_CONFIG["url"])
+    settings = Settings(_env_file=None, litellm_master_key="test-key")
 
     tools = business.tools(settings)
 
