@@ -1,4 +1,5 @@
 from collections.abc import Callable, Mapping, Sequence
+import logging
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +24,8 @@ from compony_agents.subagents.registry import (
     synchronous_businesses,
     validate_business_services,
 )
+
+logger = logging.getLogger(__name__)
 
 MAIN_AGENT_PROMPT = """\
 You are the general-purpose main agent and supervisor for a multi-domain agent platform.
@@ -54,10 +57,12 @@ def create_main_graph(
     async_business_domains = {business.NAME for business in businesses} - set(business_domains)
     configured_domain = getattr(settings, "agui_agent_domain", "") or ""
     if configured_domain in async_business_domains:
-        raise LookupError(
-            f"AGUI_AGENT_DOMAIN={configured_domain!r} selects an async-only business; "
-            "it can only select a synchronous business."
+        logger.warning(
+            "Ignoring AGUI_AGENT_DOMAIN=%r because it is registered as async-only; "
+            "AGUI_AGENT_DOMAIN only selects synchronous business domains.",
+            configured_domain,
         )
+        configured_domain = ""
     if domain is not None:
         selected_domain = domain
     elif configured_domain and (configured_domain in business_domains or not business_domains):

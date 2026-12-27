@@ -344,9 +344,10 @@ def test_create_main_graph_rejects_disabled_domain(
         main_agent.create_main_graph(domain="ghost")
 
 
-def test_create_main_graph_rejects_async_business_as_domain_preference(
+def test_create_main_graph_ignores_async_business_domain_preference(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     from compony_agents.subagents.spec import SubagentSpec
 
@@ -358,7 +359,7 @@ def test_create_main_graph_rejects_async_business_as_domain_preference(
         openai_model="test-model",
         database_url="",
     )
-    _patch_supervisor(monkeypatch, settings)
+    captured = _patch_supervisor(monkeypatch, settings)
     monkeypatch.setattr(
         main_agent,
         "enabled_businesses",
@@ -378,8 +379,10 @@ def test_create_main_graph_rejects_async_business_as_domain_preference(
         ],
     )
 
-    with pytest.raises(LookupError, match="async-only business"):
-        main_agent.create_main_graph()
+    main_agent.create_main_graph()
+
+    assert "`resume` specialist as a starting point" not in captured["system_prompt"]
+    assert "Ignoring AGUI_AGENT_DOMAIN='resume'" in caplog.text
 
 
 def test_create_main_graph_enforces_unique_subagent_names(
