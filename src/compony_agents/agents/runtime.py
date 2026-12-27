@@ -9,7 +9,6 @@ from langchain_core.tools import BaseTool
 from langchain_openai import ChatOpenAI
 from langgraph.types import Checkpointer
 
-from compony_agents.agents.guardrails import domain_agent_limits
 from compony_agents.agents.registry import AgentDefinition, discover_agents, load_agent
 from compony_agents.settings import get_settings
 
@@ -92,13 +91,6 @@ def create_domain_agent(
     skills = [f"/skills/{name}/" for name in definition.skills]
     memory_file = settings.agent_memory_dir / domain / "AGENTS.md"
     memory = ["/memory/AGENTS.md"] if memory_file.is_file() else None
-    # Cap each MCP proxy tool the domain agent owns; the search/CRUD hammering
-    # that used to exhaust the shared recursion budget now stops at this limit.
-    mcp_run_limit = int(getattr(settings, "mcp_tool_run_limit", 3) or 0)
-    tool_names = [
-        name for t in tools or [] if (name := getattr(t, "name", "")) and name.endswith("_mcp")
-    ]
-    per_tool = dict.fromkeys(tool_names, mcp_run_limit) if mcp_run_limit else None
     return create_deep_agent(
         model=model,
         tools=tools,
@@ -106,7 +98,7 @@ def create_domain_agent(
         subagents=subagents,
         skills=skills,
         memory=memory,
-        middleware=[*domain_agent_limits(settings, per_tool), *(middleware or [])],
+        middleware=list(middleware or []),
         checkpointer=checkpointer,
     )
 

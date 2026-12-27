@@ -17,7 +17,7 @@
 
 ## assistant_id → 业务 graph
 
-请求体 `assistant_id` 必须命中本业务 `business.task_handlers()` 注册的 workflow id（当前 resume：`resume.pdf_parse` / `resume.batch_parse`）。未知 assistant 返回 404，detail 列出已注册 id。
+请求体 `assistant_id` 必须命中本业务 `business.task_handlers()` 注册的 workflow id（当前 resume：`resume.pdf_parse`）。未知 assistant 返回 404，detail 列出已注册 id。
 
 输入映射（`extract_user_payload`）：最后一条 user 消息若是 JSON 对象 → 直接作为 graph payload；纯文本 → `{"file_path": <text>}`。路径必须位于 `RESUME_FILE_DIR` 内（PDF workflow 自身校验）。
 

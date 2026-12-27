@@ -1,6 +1,6 @@
 # compony-agents
 
-基于 LangGraph 和 DeepAgents 的多业务 Agent 平台。Main Agent（Supervisor）负责理解请求并调度已注册的业务 subagent；当前真实业务 `resume` 采用异步注册，提供简历解析与批量解析后台任务。
+基于 LangGraph 和 DeepAgents 的多业务 Agent 平台。Main Agent（Supervisor）负责理解请求并调度已注册的业务 subagent；当前真实业务 `resume` 采用异步注册，提供简历解析后台任务。
 
 ```text
 AG-UI Client → FastAPI(app) → Supervisor (deepagents create_deep_agent)
@@ -47,10 +47,10 @@ make check
 
 ```text
 src/compony_agents/
-├── agents/           # Supervisor 组装、领域 runtime、memory/MCP/护栏装配
+├── agents/           # Supervisor 组装、领域 runtime、memory/MCP 装配
 ├── subagents/        # 业务目录：每业务一目录，代码+prompt+skills+MCP 声明全自包含
 │   ├── registry.py   # 业务注册表（代码即注册，无 manifest 动态加载）
-│   └── resume/       # agent.md、skills/、business.py（含 MCP 声明）、mcp/、pdf_parser/…
+│   └── resume/       # agent.md、skills/、business.py（ResumeBusiness 类）、mcp/、pdf_parser/…
 ├── protocol_server/  # Agent Protocol server（每业务一实例，托管异步 subagent 运行）
 ├── persistence.py    # 共享 PostgreSQL 资源（checkpointer/store/池）
 ├── config/           # memory 说明等非业务资源
@@ -63,7 +63,7 @@ src/compony_agents/
 - [开发指南](./docs/develop.md)：环境变量、本地/Compose 启动、AG-UI smoke test、测试和 CI。
 - [系统架构](./docs/architecture.md)：运行时装配、业务目录规范、数据流、MCP 网关、协议服务器和持久化。
 - [新增业务 Subagent](./docs/add-business.md)：以 resume 为例的目录、代码、配置和注册步骤。
-- [Subagent 注册流程](./docs/subagent-registration.md)：business.py 声明面 → 注册表 → Supervisor 装配（代码走读）。
+- [Subagent 注册流程](./docs/subagent-registration.md)：Business 子类声明面 → 注册表 → Supervisor 装配（代码走读）。
 - [协议服务器部署](./docs/protocol-server-guide.md)：新业务如何获得自己的 Agent Protocol 实例。
 - [业务 MCP 构建](./docs/mcp-server-guide.md)：新业务如何建独立 MCP 服务并接线 LiteLLM。
 - [接口文档](./docs/api/README.md)：按服务（app / agent-server / 业务 MCP / litellm / postgres）整理的端点与工具契约；FastAPI 部分由 `make api-docs` 自动生成。

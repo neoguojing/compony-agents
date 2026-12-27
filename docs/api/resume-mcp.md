@@ -9,7 +9,7 @@
 | **标准路径（经 LiteLLM 代理）** | 本机 `http://localhost:4000/resume_mcp/mcp`；Compose `http://litellm:4000/resume_mcp/mcp` | header `x-litellm-api-key: Bearer <LITELLM_MASTER_KEY>` |
 | 直连服务（仅内网调试） | `http://resume-mcp:8002/mcp` | 无——依赖网络隔离（仅 `mcp-private`/`resume-db` 网络可达，不发布宿主机端口） |
 
-- Transport：Streamable HTTP。URL/header 声明均在代码侧：Agent 工具路径见 `business.mcp_connection()`（值取 `RESUME_MCP_URL` 等类型化 settings）；PDF workflow 的 `MCPResumeRepository` 直接读 `RESUME_MCP_URL`。
+- Transport：Streamable HTTP。URL/header 声明均在代码侧：`business.mcp_connection()` 返回 `MCPConfig`（值取 `RESUME_MCP_URL` 等类型化 settings）；客户端统一由 `langchain.mcp.MCPAdapter` 发现并调用 MCP 工具；PDF workflow 的 `MCPResumeRepository` 同样经 `MCPAdapter` 访问。
 - 独立运行（调试）：`python -m compony_agents.subagents.resume.mcp.server`，监听 `RESUME_MCP_HOST`/`RESUME_MCP_PORT`。
 
 ## 工具清单
@@ -47,4 +47,4 @@
 ## 边界
 
 - 简历业务表 `resumes` 只有本服务读写（`PostgresResumeStore`，DSN=`RESUME_DATABASE_URL`）；Agent/worker 一律经 MCP 工具边界访问。
-- 领域侧工具暴露受模块 manifest `[mcp_tools]` allowlist 控制（当前 resume 模块放行全部五个工具，见 `config/modules/resume/module.toml`）。
+- 领域侧工具暴露受业务类 `ResumeBusiness.mcp_tools` allowlist 控制（当前放行全部五个工具）。

@@ -14,7 +14,7 @@
 | GET | `/agents` | 无 | 业务 Agent / 同步 subagent / skills / async_subagents 发现结果 |
 | GET | `/docs` / `/openapi.json` | 无 | FastAPI 运行时 Swagger UI / schema |
 
-> 旧的 `/modules` 端点随业务 manifest 层一并移除；业务声明改由 `subagents/registry.py` 提供，`/agents` 返回 `registered_businesses` 与每业务的 `async_subagents`。
+> 旧的 `/modules` 端点随业务 manifest 层一并移除；业务声明改由 `subagents/registry.py` 注册的 `Business` 实例提供，`/agents` 返回 `registered_businesses` 与每业务的 `async_subagents`。
 
 ## 认证与 CORS
 
@@ -52,8 +52,6 @@ curl -N http://localhost:8000/agent \
 ## 运维端点响应示例
 
 `GET /healthz` → `{"status":"ok"}`（实测返回）。
-
-`GET /modules` → 每模块含 `id/version/description/agent_domain/mcp_tools/workflows/background_workflows`，例如 resume 模块的 `workflows` 为 `["resume.pdf_parse", "resume.batch_parse"]`。
 
 `GET /agents` → `{"agents":[{"domain","subagents","skills"}]}`；`agents` 只包含同步注册的业务领域 Agent，`subagents` 为 prompt-only 子 Agent 加同步 compiled 子 Agent。异步业务不出现在 `agents` 中，其任务见 `async_subagents`（例如异步注册的 `resume`）。
 

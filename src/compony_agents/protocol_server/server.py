@@ -22,13 +22,12 @@ import json
 import uuid
 from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
-from types import ModuleType
 from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 
 from compony_agents.protocol_server.store import ProtocolStore
-from compony_agents.subagents import spec as subagent_spec
+from compony_agents.subagents.business import Business
 
 RunHandler = Callable[[dict[str, Any], str], Awaitable[Any]]
 # run_id -> executor task, enabling true cancellation (upstream example only
@@ -178,29 +177,25 @@ def create_app(
 
 
 def build_handler_registry(
-    businesses: Sequence[ModuleType],
-    handlers_for: Callable[[ModuleType], Mapping[str, RunHandler]],
+    businesses: Sequence[Business],
+    handlers_for: Callable[[Business], Mapping[str, RunHandler]],
 ) -> dict[str, RunHandler]:
     """Merge hosted businesses into one assistant registry, rejecting any drift.
 
     One instance may host several businesses, so two things must hold before the first
     run: each business serves exactly the background graph ids it declares
-    (``spec.validate_task_handlers``), and no assistant id is claimed twice. Both are
+    (``business.validate_task_handlers``), and no assistant id is claimed twice. Both are
     startup errors here rather than a mid-run ``Unknown assistant`` for the user.
     """
     registry: dict[str, RunHandler] = {}
     for business in businesses:
-        declared = subagent_spec.specs_of(business)
-        if declared:
-            subagent_spec.validate_specs(business.NAME, declared)
-            if not subagent_spec.is_async_business(business):
-                raise RuntimeError(
-                    f"Agent Protocol server cannot host synchronous business {business.NAME!r}."
-                )
-        else:
-            subagent_spec.is_async_business(business)
+        business.validate()
+        if business.subagent_specs and not business.is_async:
+            raise RuntimeError(
+                f"Agent Protocol server cannot host synchronous business {business.name!r}."
+            )
         handlers = dict(handlers_for(business))
-        subagent_spec.validate_task_handlers(business, handlers)
+        business.validate_task_handlers(handlers)
         for graph_id, handler in handlers.items():
             if graph_id in registry:
                 raise RuntimeError(

@@ -2,10 +2,10 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from langchain.agents.middleware import ToolCallLimitMiddleware
 from langchain_core.runnables import RunnableLambda
 
 from compony_agents.agents import main_agent, runtime
+from compony_agents.subagents.business import Business
 
 
 def test_create_domain_subagents_isolates_tools_and_loads_agent_context(
@@ -158,6 +158,36 @@ def test_create_domain_subagents_rejects_enabled_domain_without_configuration(
         runtime.create_domain_subagents(config_dir=config_dir, enabled_domains=["resume"])
 
 
+class _FakeBusiness(Business):
+    name = "fake"
+    description = "Fake business."
+
+    def __init__(
+        self,
+        name: str,
+        *,
+        business_tools: list | None = None,
+        workflows: list | None = None,
+        async_specs: list | None = None,
+        subagents: list | None = None,
+    ) -> None:
+        self.name = name
+        self.description = f"{name} business."
+        self.subagents = tuple(subagents or ())
+        self._business_tools = list(business_tools or [])
+        self._workflows = list(workflows or [])
+        self._async_specs = list(async_specs or [])
+
+    def tools(self, settings: object) -> list:
+        return list(self._business_tools)
+
+    def workflow_subagents(self, model: object, *, checkpointer: object = None) -> list:
+        return list(self._workflows)
+
+    def async_subagents(self, settings: object) -> list:
+        return list(self._async_specs)
+
+
 def _fake_business(
     name: str,
     *,
@@ -165,17 +195,14 @@ def _fake_business(
     workflows: list | None = None,
     async_specs: list | None = None,
     subagents: list | None = None,
-) -> SimpleNamespace:
-    module = SimpleNamespace(
-        NAME=name,
-        WORKFLOW_SUBAGENTS={"x.pdf": "x_parser"},
-        tools=lambda settings: list(business_tools or []),
-        workflow_subagents=lambda model, checkpointer=None: list(workflows or []),
-        async_subagents=lambda settings: list(async_specs or []),
+) -> _FakeBusiness:
+    return _FakeBusiness(
+        name,
+        business_tools=business_tools,
+        workflows=workflows,
+        async_specs=async_specs,
+        subagents=subagents,
     )
-    if subagents is not None:
-        module.SUBAGENTS = subagents
-    return module
 
 
 def _patch_supervisor(monkeypatch: pytest.MonkeyPatch, settings: SimpleNamespace) -> dict:
@@ -223,9 +250,7 @@ def test_create_main_graph_builds_generic_supervisor(
     assert captured["name"] == "main_agent"
     assert captured["tools"] == main_tools
     assert captured["subagents"] == domain_subagents
-    limits = captured["middleware"]
-    assert all(isinstance(m, ToolCallLimitMiddleware) for m in limits)
-    assert len(limits) == 3  # global cap + start_async_task + task
+    assert captured["middleware"] == []
     assert "general-purpose main agent and supervisor" in captured["system_prompt"]
     assert "`billing` specialist as a starting point" in captured["system_prompt"]
 
@@ -298,7 +323,6 @@ def test_create_main_graph_registers_business_workflows_under_domain(
     )
     resume_workflows = [
         {"name": "resume_parser", "description": "Parse one resume"},
-        {"name": "resume_batch_parser", "description": "Parse multiple resumes"},
     ]
     resume_domain = {"name": "resume", "description": "Resume domain"}
     captured = _patch_supervisor(monkeypatch, settings)

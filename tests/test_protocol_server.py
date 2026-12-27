@@ -129,12 +129,12 @@ def test_run_lifecycle_success() -> None:
 
 def test_json_message_routes_payload() -> None:
     store = InMemoryStore()
-    with _client(store, {"resume.batch_parse": _echo}) as client:
+    with _client(store, {"custom.workflow": _echo}) as client:
         thread_id = client.post("/threads").json()["thread_id"]
         run = client.post(
             f"/threads/{thread_id}/runs",
             json={
-                "assistant_id": "resume.batch_parse",
+                "assistant_id": "custom.workflow",
                 "input": {"messages": [{"role": "user", "content": '{"file_paths": ["/a.pdf"]}'}]},
             },
         ).json()
@@ -209,23 +209,45 @@ def test_extract_user_payload_shapes() -> None:
     assert parts == {"file_path": "/data/x.pdf"}
 
 
+def _stub_business(
+    name: str,
+    *,
+    subagents: tuple = (),
+    handlers: dict[str, Any] | None = None,
+):
+    from compony_agents.subagents.business import Business
+
+    class StubBusiness(Business):
+        pass
+
+    StubBusiness.name = name
+    StubBusiness.description = f"{name} business."
+    StubBusiness.subagents = subagents
+    StubBusiness.task_handlers = lambda self, model, checkpointer: dict(handlers or {})
+    return StubBusiness()
+
+
 def test_handler_registry_merges_several_businesses() -> None:
     """One carrier instance hosting many businesses (multi-tenant deployment)."""
-    from types import SimpleNamespace
-
     from compony_agents.protocol_server.server import build_handler_registry
     from compony_agents.subagents.spec import SubagentSpec
 
-    def business(name: str, graph: str) -> SimpleNamespace:
-        return SimpleNamespace(
-            NAME=name,
-            SUBAGENTS=[SubagentSpec(name=graph, description=f"{name} {graph}.", background=True)],
-            task_handlers=lambda model, checkpointer: {f"{name}.{graph}": lambda *a: None},
+    def business(name: str, graph: str):
+        return _stub_business(
+            name,
+            subagents=(
+                SubagentSpec(
+                    name=graph,
+                    description=f"{name} {graph}.",
+                    background=True,
+                ),
+            ),
+            handlers={f"{name}.{graph}": lambda *a: None},
         )
 
     registry = build_handler_registry(
         [business("resume", "parse"), business("talent", "parse")],
-        lambda module: module.task_handlers(None, None),
+        lambda item: item.task_handlers(None, None),
     )
 
     # Namespaced ids keep the two same-named workflows apart in one registry.
@@ -233,48 +255,40 @@ def test_handler_registry_merges_several_businesses() -> None:
 
 
 def test_handler_registry_rejects_an_unnamespaced_collision() -> None:
-    from types import SimpleNamespace
-
     from compony_agents.protocol_server.server import build_handler_registry
 
     legacy = [
-        SimpleNamespace(NAME="resume", task_handlers=lambda m, c: {"parse": lambda *a: None}),
-        SimpleNamespace(NAME="talent", task_handlers=lambda m, c: {"parse": lambda *a: None}),
+        _stub_business("resume", handlers={"parse": lambda *a: None}),
+        _stub_business("talent", handlers={"parse": lambda *a: None}),
     ]
 
     # Businesses predating the spec layer can still collide; that must be a startup
     # error, not one business silently shadowing another's runs.
     with pytest.raises(RuntimeError, match="claimed by two hosted businesses"):
-        build_handler_registry(legacy, lambda module: module.task_handlers(None, None))
+        build_handler_registry(legacy, lambda item: item.task_handlers(None, None))
 
 
 def test_handler_registry_requires_declared_backgrounds_to_be_hosted() -> None:
-    from types import SimpleNamespace
-
     from compony_agents.protocol_server.server import build_handler_registry
     from compony_agents.subagents.spec import SubagentSpec
 
-    module = SimpleNamespace(
-        NAME="talent",
-        SUBAGENTS=[SubagentSpec(name="scan", description="Scans.", background=True)],
-        task_handlers=lambda model, checkpointer: {},
+    business = _stub_business(
+        "talent",
+        subagents=(SubagentSpec(name="scan", description="Scans.", background=True),),
     )
 
     with pytest.raises(RuntimeError, match="declared but not provided: talent.scan"):
-        build_handler_registry([module], lambda item: item.task_handlers(None, None))
+        build_handler_registry([business], lambda item: item.task_handlers(None, None))
 
 
 def test_handler_registry_rejects_synchronous_businesses() -> None:
-    from types import SimpleNamespace
-
     from compony_agents.protocol_server.server import build_handler_registry
     from compony_agents.subagents.spec import SubagentSpec
 
-    module = SimpleNamespace(
-        NAME="talent",
-        SUBAGENTS=[SubagentSpec(name="scan", description="Scans.", mode="workflow")],
-        task_handlers=lambda model, checkpointer: {},
+    business = _stub_business(
+        "talent",
+        subagents=(SubagentSpec(name="scan", description="Scans.", mode="workflow"),),
     )
 
     with pytest.raises(RuntimeError, match="cannot host synchronous business"):
-        build_handler_registry([module], lambda item: item.task_handlers(None, None))
+        build_handler_registry([business], lambda item: item.task_handlers(None, None))

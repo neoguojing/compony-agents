@@ -6,11 +6,30 @@ change, not a code change.
 """
 
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
 from compony_agents.subagents import backends, spec
-from compony_agents.subagents.resume import business as resume_business
+from compony_agents.subagents.business import Business
+from compony_agents.subagents.resume.business import ResumeBusiness
+from compony_agents.subagents.spec import SubagentSpec
+
+
+def _business(
+    name: str = "talent",
+    *,
+    subagents: tuple[SubagentSpec, ...] = (),
+    async_backend: str | None = None,
+) -> Business:
+    attrs: dict[str, Any] = {
+        "name": name,
+        "description": f"{name} business.",
+        "subagents": subagents,
+    }
+    if async_backend is not None:
+        attrs["async_backend"] = async_backend
+    return type("TestBusiness", (Business,), attrs)()
 
 
 def test_default_carrier_builds_a_native_async_subagent_spec(
@@ -20,14 +39,11 @@ def test_default_carrier_builds_a_native_async_subagent_spec(
         monkeypatch.delenv(var, raising=False)
 
     specs = backends.build_async_subagents(
-        resume_business,
+        ResumeBusiness(),
         SimpleNamespace(agent_protocol_url="http://agent-server:2024", protocol_api_key="k"),
     )
 
-    assert {entry["graph_id"] for entry in specs} == {
-        "resume.pdf_parse",
-        "resume.batch_parse",
-    }
+    assert {entry["graph_id"] for entry in specs} == {"resume.pdf_parse"}
     assert specs[0]["url"] == "http://agent-server:2024"
     assert specs[0]["headers"] == {"Authorization": "Bearer k"}
     # Nothing platform-invented leaks into the spec the supervisor hands deepagents.
@@ -35,24 +51,22 @@ def test_default_carrier_builds_a_native_async_subagent_spec(
 
 
 def test_native_carrier_fields_are_forwarded_untouched() -> None:
-    module = SimpleNamespace(
-        NAME="talent",
-        ASYNC_ASSISTANTS=[
-            {
-                "name": "talent-async-long",
-                "description": "Long job",
-                "graph_id": "talent.long",
-                "backend": "agent_protocol",
-                "mode": "fork",
-                "update_strategy": "enqueue",
-                "webhook": "https://hooks.test/done",
-                "notify_parent": False,
-            }
-        ],
+    business = _business(
+        subagents=(
+            SubagentSpec(
+                name="long",
+                description="Long job.",
+                background=True,
+                launch_mode="fork",
+                update_strategy="enqueue",
+                webhook="https://hooks.test/done",
+                notify_parent=False,
+            ),
+        )
     )
 
     entry = backends.build_async_subagents(
-        module, SimpleNamespace(agent_protocol_url="http://x:2024", protocol_api_key="")
+        business, SimpleNamespace(agent_protocol_url="http://x:2024", protocol_api_key="")
     )[0]
 
     assert entry["mode"] == "fork"
@@ -64,7 +78,7 @@ def test_native_carrier_fields_are_forwarded_untouched() -> None:
 
 def test_missing_endpoint_keeps_the_asgi_semantics_of_the_native_spec() -> None:
     specs = backends.build_async_subagents(
-        resume_business, SimpleNamespace(agent_protocol_url="", protocol_api_key="")
+        ResumeBusiness(), SimpleNamespace(agent_protocol_url="", protocol_api_key="")
     )
 
     assert all("url" not in entry for entry in specs)
@@ -80,17 +94,16 @@ def test_a_second_carrier_is_just_a_registration(monkeypatch: pytest.MonkeyPatch
             return {"name": assistant["name"], "graph_id": assistant["graph_id"], "local": True}
 
     monkeypatch.setitem(backends.BACKENDS, "in_process", InProcessBackend())
-    # ASYNC_BACKEND switches the whole business; assistant["backend"] switches one entry.
-    module = SimpleNamespace(
-        NAME="talent",
-        ASYNC_BACKEND="in_process",
-        ASYNC_ASSISTANTS=[
-            {"name": "a", "description": "d", "graph_id": "talent.a", "backend": "in_process"},
-            {"name": "b", "description": "d", "graph_id": "talent.b"},
-        ],
+    # async_backend switches the whole business; spec backend= switches one entry.
+    business = _business(
+        async_backend="in_process",
+        subagents=(
+            SubagentSpec(name="a", description="d", background=True, backend="in_process"),
+            SubagentSpec(name="b", description="d", background=True),
+        ),
     )
 
-    specs = backends.build_async_subagents(module, SimpleNamespace())
+    specs = backends.build_async_subagents(business, SimpleNamespace())
 
     assert [entry["local"] for entry in specs] == [True, True]
     assert all("url" not in entry for entry in specs)
@@ -109,35 +122,32 @@ def test_per_assistant_backend_overrides_the_business_default(
             return None  # carrier declines: the assistant must not reach the supervisor
 
     monkeypatch.setitem(backends.BACKENDS, "recorder", Recorder())
-    module = SimpleNamespace(
-        NAME="talent",
-        ASYNC_ASSISTANTS=[
-            {"name": "a", "description": "d", "graph_id": "talent.a", "backend": "recorder"},
-            {"name": "b", "description": "d", "graph_id": "talent.b"},
-        ],
+    business = _business(
+        subagents=(
+            SubagentSpec(name="a", description="d", background=True, backend="recorder"),
+            SubagentSpec(name="b", description="d", background=True),
+        )
     )
 
-    specs = backends.build_async_subagents(module, SimpleNamespace(agent_protocol_url="http://x"))
+    specs = backends.build_async_subagents(business, SimpleNamespace(agent_protocol_url="http://x"))
 
     assert served == ["talent.a"]
     assert [entry["graph_id"] for entry in specs] == ["talent.b"]
 
 
 def test_unknown_carrier_name_fails_loudly_with_the_registry() -> None:
-    module = SimpleNamespace(
-        NAME="talent",
-        ASYNC_ASSISTANTS=[
-            {"name": "a", "description": "d", "graph_id": "talent.a", "backend": "telepathy"}
-        ],
+    business = _business(
+        subagents=(SubagentSpec(name="a", description="d", background=True, backend="telepathy"),)
     )
 
     with pytest.raises(LookupError, match="Unknown async backend 'telepathy'"):
-        backends.build_async_subagents(module, SimpleNamespace())
+        backends.build_async_subagents(business, SimpleNamespace())
 
     assert backends.DEFAULT_BACKEND in backends.BACKENDS
 
 
 def test_hosted_graph_ids_match_the_subagent_declaration() -> None:
-    declared = spec.background_graph_ids("resume", spec.specs_of(resume_business))
+    resume = ResumeBusiness()
+    declared = spec.background_graph_ids("resume", resume.subagent_specs)
 
-    assert backends.hosted_graph_ids(resume_business) == declared
+    assert backends.hosted_graph_ids(resume) == declared

@@ -174,11 +174,9 @@ def workflow_map(business_id: str, specs: list[SubagentSpec]) -> dict[str, str]:
 def async_assistants(business_id: str, specs: list[SubagentSpec]) -> list[dict[str, Any]]:
     """Background declarations consumed by :mod:`subagents.backends` to build specs.
 
-    ``backend`` names the *carrier*, never the subagent's logic; it defaults to
-    ``DEFAULT_BACKEND`` so a business that does not care stays silent about it.
+    ``backend`` names the *carrier*, never the subagent's logic; when omitted the
+    business-level backend default applies in :mod:`subagents.backends`.
     """
-    from compony_agents.subagents.backends import DEFAULT_BACKEND
-
     assistants: list[dict[str, Any]] = []
     for spec in specs:
         if not spec.background:
@@ -187,8 +185,9 @@ def async_assistants(business_id: str, specs: list[SubagentSpec]) -> list[dict[s
             "name": async_name_for(business_id, spec),
             "description": spec.async_description or spec.description,
             "graph_id": graph_id_for(business_id, spec),
-            "backend": spec.backend or DEFAULT_BACKEND,
         }
+        if spec.backend:
+            assistant["backend"] = spec.backend
         assistant.update(spec.async_fields())
         assistants.append(assistant)
     return assistants
@@ -220,92 +219,12 @@ def describe(business_id: str, specs: list[SubagentSpec]) -> list[dict[str, Any]
     ]
 
 
-def specs_of(module: object) -> list[SubagentSpec]:
-    """A business module's declared subagents (empty when it predates the spec layer)."""
-    return list(getattr(module, "SUBAGENTS", ()) or ())
-
-
-def is_async_business(module: object) -> bool:
-    """Whether a business registers its declared capabilities asynchronously."""
-    business_id = getattr(module, "NAME", "")
-    specs = specs_of(module)
+def is_async_registration(business_id: str, specs: list[SubagentSpec]) -> bool:
+    """Whether a business's subagents all register asynchronously."""
     modes = {item.background for item in specs}
     if len(modes) > 1:
         raise ValueError(
             f"Business {business_id!r} mixes synchronous and asynchronous subagents; "
             "all subagents in a business must use the same registration mode."
         )
-    if not specs:
-        has_sync = bool(getattr(module, "WORKFLOW_SUBAGENTS", {}) or {})
-        has_async = bool(getattr(module, "ASYNC_ASSISTANTS", []) or [])
-        if has_sync and has_async:
-            raise ValueError(
-                f"Business {business_id!r} declares both synchronous and asynchronous "
-                "subagents; select one registration mode."
-            )
-        return has_async
     return modes == {True}
-
-
-def _diff(
-    actual: set[str],
-    declared: set[str],
-    *,
-    business_id: str,
-    kind: str,
-    source: str,
-) -> None:
-    missing = declared - actual
-    extra = actual - declared
-    if not (missing or extra):
-        return
-    details = []
-    if missing:
-        details.append(f"declared but not provided: {', '.join(sorted(missing))}")
-    if extra:
-        details.append(f"provided but not declared: {', '.join(sorted(extra))}")
-    raise RuntimeError(
-        f"Business {business_id!r} {kind} mismatch ({'; '.join(details)}). "
-        f"{source} must produce exactly what SUBAGENTS declares."
-    )
-
-
-def validate_sync_graphs(module: object, built_names: set[str]) -> None:
-    """Assert ``workflow_subagents()`` produced exactly the declared graph subagents.
-
-    Drift here is silent: an undeclared graph still runs inside the domain agent but
-    never shows on ``/agents``, and a declared-but-missing name makes the supervisor
-    advertise a delegation target its domain agent cannot reach.
-    """
-    business_id = getattr(module, "NAME", "")
-    specs = specs_of(module)
-    if not business_id or not specs:
-        return
-    _diff(
-        built_names,
-        graph_subagent_names(business_id, specs),
-        business_id=business_id,
-        kind="workflow/dynamic subagent",
-        source="workflow_subagents()",
-    )
-
-
-def validate_task_handlers(module: object, handlers: dict[str, object]) -> None:
-    """Assert a carrier is offered exactly the background graph ids this business declared.
-
-    The multi-business guard: a declared background subagent with no handler means every
-    async run against it dies with ``Unknown assistant``, and a handler with no
-    declaration is unreachable from the supervisor while still occupying an assistant id
-    that another business could legitimately claim.
-    """
-    business_id = getattr(module, "NAME", "")
-    specs = specs_of(module)
-    if not business_id or not specs:
-        return
-    _diff(
-        set(handlers),
-        background_graph_ids(business_id, specs),
-        business_id=business_id,
-        kind="background",
-        source="task_handlers()",
-    )

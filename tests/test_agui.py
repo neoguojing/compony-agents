@@ -71,6 +71,5 @@ def test_agents_endpoint_reports_enabled_business_and_subagents(
     assert payload["agents"] == []
     assert payload["async_subagents"]["resume"] == [
         "resume-async-pdf-parse",
-        "resume-async-batch-parse",
     ]
     assert payload["registered_businesses"] == ["resume"]

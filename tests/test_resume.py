@@ -1,14 +1,14 @@
 import os
-from contextlib import asynccontextmanager
 from datetime import date
 from pathlib import Path
-from types import SimpleNamespace
-from typing import Any, Self
+from typing import Any
 from uuid import uuid4
 
 import pytest
+from fastmcp import FastMCP
 from pydantic import ValidationError
 
+from compony_agents.agents.mcp import extract_mcp_tools
 from compony_agents.subagents.resume import mcp_repository
 from compony_agents.subagents.resume.mcp import server as resume_mcp_server
 from compony_agents.subagents.resume.mcp.server import mcp as resume_mcp
@@ -162,23 +162,16 @@ class _Model:
         return self.structured_model
 
 
-class _FakeSession:
-    def __init__(self, response: SimpleNamespace, calls: list[tuple[str, dict[str, Any]]]):
-        self.response = response
-        self.calls = calls
+def _parser_mcp_server(mcp_calls: list[tuple[str, dict[str, Any]]]) -> FastMCP:
+    server = FastMCP("resume-parser-test")
 
-    async def __aenter__(self) -> Self:
-        return self
+    @server.tool()
+    def create_resume(resume: dict) -> dict:
+        """Create a resume record."""
+        mcp_calls.append(("create_resume", {"resume": resume}))
+        return {"id": "resume-123"}
 
-    async def __aexit__(self, *_exc_info: object) -> None:
-        return None
-
-    async def initialize(self) -> None:
-        return None
-
-    async def call_tool(self, name: str, *, arguments: dict[str, Any]) -> SimpleNamespace:
-        self.calls.append((name, arguments))
-        return self.response
+    return server
 
 
 @pytest.mark.asyncio
@@ -189,21 +182,14 @@ async def test_resume_parser_persists_valid_resume_through_mcp(
     pdf_path = tmp_path / "candidate.pdf"
     pdf_path.write_bytes(b"%PDF-1.7\n")
     mcp_calls: list[tuple[str, dict[str, Any]]] = []
-    response = SimpleNamespace(isError=False, structuredContent={"id": "resume-123"}, content=[])
+    connections: list[dict[str, Any]] = []
+    server = _parser_mcp_server(mcp_calls)
 
-    transport_headers: list[dict[str, str]] = []
+    async def fake_load(connection: dict[str, Any], allowed_tools: list[str]) -> list:
+        connections.append(connection)
+        return await extract_mcp_tools(server, allowed_tools)
 
-    @asynccontextmanager
-    async def fake_transport(_url: str, *, headers: dict[str, str]):
-        transport_headers.append(headers)
-        yield object(), object(), object()
-
-    monkeypatch.setattr(mcp_repository, "streamablehttp_client", fake_transport)
-    monkeypatch.setattr(
-        mcp_repository,
-        "ClientSession",
-        lambda *_streams: _FakeSession(response, mcp_calls),
-    )
+    monkeypatch.setattr(mcp_repository, "load_mcp_tools", fake_load)
     graph = create_resume_parser_graph(
         model=_Model(_resume()),  # type: ignore[arg-type]
         mcp_url="http://resume-mcp.test/mcp",
@@ -215,10 +201,19 @@ async def test_resume_parser_persists_valid_resume_through_mcp(
 
     assert result["status"] == "saved"
     assert result["document_id"] == "resume-123"
+    assert connections == [
+        {
+            "mcpServers": {
+                "resume": {
+                    "url": "http://resume-mcp.test/mcp",
+                    "headers": {"x-litellm-api-key": "Bearer local-dev-master-key-change-this"},
+                }
+            }
+        }
+    ]
     assert mcp_calls[0][0] == "create_resume"
     assert mcp_calls[0][1]["resume"]["full_name"] == "Ada Lovelace"
     assert mcp_calls[0][1]["resume"]["source_file_name"] == "candidate.pdf"
-    assert transport_headers == [{"x-litellm-api-key": "Bearer local-dev-master-key-change-this"}]
 
 
 @pytest.mark.asyncio
@@ -228,14 +223,11 @@ async def test_resume_parser_sends_invalid_contact_data_to_review(
 ) -> None:
     pdf_path = tmp_path / "no-contact.pdf"
     pdf_path.write_bytes(b"%PDF-1.7\n")
-    mcp_calls: list[tuple[str, dict[str, Any]]] = []
 
-    @asynccontextmanager
-    async def unexpected_transport(_url: str, *, headers: dict[str, str]):
+    async def unexpected_load(_connection: dict[str, Any], _allowed_tools: list[str]) -> list:
         pytest.fail("Invalid resumes must not call the MCP persistence service.")
-        yield object(), object(), object()
 
-    monkeypatch.setattr(mcp_repository, "streamablehttp_client", unexpected_transport)
+    monkeypatch.setattr(mcp_repository, "load_mcp_tools", unexpected_load)
     graph = create_resume_parser_graph(
         model=_Model(_resume(email=None, phone=None)),  # type: ignore[arg-type]
         mcp_url="http://resume-mcp.test/mcp",
@@ -248,4 +240,3 @@ async def test_resume_parser_sends_invalid_contact_data_to_review(
     assert result["status"] == "needs_review"
     assert result["attempts"] == 3
     assert result["validation_errors"] == ["At least one of email or phone must be extracted."]
-    assert mcp_calls == []

@@ -8,20 +8,23 @@
 
 ```python
 # subagents/talent/business.py
-SUBAGENTS = [
-    SubagentSpec(
-        name="talent_screener",
-        mode="workflow",
-        background=True,  # 异步-only；同一业务不能另注册同步入口
-        graph_id="talent.screen",
-        async_name="talent-async-screen",
-        description="Screen one talent profile.",
+class TalentBusiness(Business):
+    name = "talent"
+    description = "Talent pool search and management."
+    subagents = (
+        SubagentSpec(
+            name="talent_screener",
+            mode="workflow",
+            background=True,  # 异步-only；同一业务不能另注册同步入口
+            graph_id="talent.screen",
+            async_name="talent-async-screen",
+            description="Screen one talent profile.",
+        ),
     )
-]
 
-
-def task_handlers(model, checkpointer) -> dict[str, Awaitable]:  # graph_id → async handler
-    ...
+    def task_handlers(
+        self, model, checkpointer
+    ) -> dict[str, TaskHandler]: ...  # graph_id → async handler
 ```
 
 `task_handlers` 的 handler 签名：`async (payload: dict, thread_id: str) -> Any`（payload 来自请求的最后一条 user 消息，JSON 对象直接透传，纯文本按 `{"file_path": text}` 解释——见 `protocol_server/server.py:extract_user_payload`，新业务可自定义映射）。
@@ -106,7 +109,7 @@ select run_id, assistant_id, status, error from protocol_runs order by created_a
 
 ## 5. Supervisor 侧验证（模型参与，行为随机）
 
-`/agent` 发"用后台任务做 XX"→ SSE 应出现 `start_async_task` 工具事件与 task id；追问"查一下任务状态"→ `check_async_task`。弱模型可能不调用或幻觉参数：护栏 `START_ASYNC_TASK_RUN_LIMIT` 会封顶，工具错误经 `ToolException` 回注给模型而非炸 run。
+`/agent` 发"用后台任务做 XX"→ SSE 应出现 `start_async_task` 工具事件与 task id；追问"查一下任务状态"→ `check_async_task`。弱模型可能不调用或幻觉参数；工具错误经 `ToolException` 回注给模型而非炸 run。
 
 ## 6. 契约与语义（排错时先看这里）
 

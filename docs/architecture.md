@@ -14,7 +14,7 @@ sequenceDiagram
     participant Disc as agents/registry + runtime
     participant Deep as create_deep_agent
     participant LLM as Supervisor(LLM)
-    Dev->>Reg: ① 加一行 BUSINESSES["talent"]=business(显式,无动态导入)
+    Dev->>Reg: ① 加一行 BUSINESSES["talent"]=TalentBusiness()(显式,无动态导入)
     Sup->>Reg: ② enabled_businesses(settings) 按 ENABLED_SUBAGENTS 过滤
     Sup->>Disc: ③ discover_agents(agent_config_dir) 扫 subagents/*/agent.md
     Disc-->>Sup: AgentDefinition(domain, instructions, skills, subagents)
@@ -29,7 +29,7 @@ sequenceDiagram
 
 | 步 | 位置 | 关键行为 |
 | --- | --- | --- |
-| ① 注册 | `subagents/registry.py` | `BUSINESSES = {NAME: module}`；唯一手工改动点，未知/禁用 id 装配期即报错 |
+| ① 注册 | `subagents/registry.py` | `BUSINESSES = {business.name: business}`（`Business` 子类实例）；唯一手工改动点，未知/禁用 id 装配期即报错 |
 | ② 启用过滤 | `enabled_businesses(settings)` | `ENABLED_SUBAGENTS="resume,talent"` 或 `*`；同时作为 `GET /agents` 的发现结果 |
 | ③ prompt 发现 | `agents/registry.py:discover_agents` | 只为同步业务装配 `subagents/<biz>/agent.md`、skills 与 prompt-only 子 Agent |
 | ④ 同步装配 | `business.tools()` + `business.workflow_subagents()` | 同步业务构造领域 Agent 及嵌套 compiled subagents |
@@ -39,10 +39,10 @@ sequenceDiagram
 
 发现语义要点：
 
-- **声明与宿主分离**：`business.py` 声明能力与执行模式；一个业务只能注册为同步领域 Agent，或异步 carrier 任务，不会重复曝光两种入口。
-- **失败前置**：目录名 ≠ `NAME`、缺 surface 成员、子 Agent 重名、未知业务 id——全部在 ①-⑧ 装配期报错（有契约测试遍历断言），不会拖到运行期。
+- **声明与宿主分离**：`business.py` 中的 `Business` 子类声明能力与执行模式；一个业务只能注册为同步领域 Agent，或异步 carrier 任务，不会重复曝光两种入口。
+- **失败前置**：目录名 ≠ 业务类 `name`、缺 surface 成员、子 Agent 重名、未知业务 id——全部在 ①-⑧ 装配期报错（有契约测试遍历断言），不会拖到运行期。
 - **可观测**：装配结果通过 `GET /agents` 暴露（domain/skills/subagents/async_subagents/registered_businesses），部署后可直接核对发现是否符合预期。
-- **隔离**：领域工具/技能/记忆命名空间按 `NAME` 隔离；Supervisor 看不到领域内部工具，业务之间互不 import。
+- **隔离**：领域工具/技能/记忆命名空间按业务 `name` 隔离；Supervisor 看不到领域内部工具，业务之间互不 import。
 
 详细逐步指南：[subagent-registration.md](./subagent-registration.md) · [protocol-server-guide.md](./protocol-server-guide.md) · [mcp-server-guide.md](./mcp-server-guide.md)
 
@@ -53,7 +53,7 @@ flowchart TB
     Client["AG-UI Client"] --> API["FastAPI / AG-UI"]
     API --> Main["Supervisor (create_deep_agent)"]
     Main -.->|"start/check/cancel_async_task"| Proto["agent-server<br/>(Agent Protocol, 每业务一实例)"]
-    Main --> AsyncResume["resume-async-pdf-parse<br/>resume-async-batch-parse"]
+    Main --> AsyncResume["resume-async-pdf-parse"]
     Proto --> Graphs["resume task handlers"]
     AsyncResume --> Proto
     Graphs --> MCPClient
@@ -74,8 +74,8 @@ flowchart TB
 | 层 | 职责 |
 | --- | --- |
 | `api.py`, `agui.py` | FastAPI 与 AG-UI 接入；创建 Supervisor graph（AG-UI 运行注入 `AGENT_RECURSION_LIMIT`）。 |
-| `agents/` | Supervisor 组装、领域 runtime（agent.md/skills/memory 挂载）、MCP client 聚合、工具调用护栏（guardrails）。 |
-| `subagents/` | **业务自包含目录**：`registry.py` 代码注册表 + 每业务一个目录（`business.py` 声明面、`agent.md`、`skills/`、`mcp/` server、领域代码与 LangGraph）。 |
+| `agents/` | Supervisor 组装、领域 runtime（agent.md/skills/memory 挂载）、MCP client 聚合。 |
+| `subagents/` | **业务自包含目录**：`business.py`（`Business` 基类）+ `registry.py` 代码注册表 + 每业务一个目录（业务类 `business.py`、`agent.md`、`skills/`、`mcp/` server、领域代码与 LangGraph）。 |
 | `subagents/<biz>/mcp/` | 每业务独立的 MCP 服务（FastMCP + 业务 store），独立进程/独立 compose 服务部署，LiteLLM 按业务配上游。 |
 | `protocol_server/` | 自托管 Agent Protocol server：每实例由 `PROTOCOL_BUSINESSES` 选择托管的异步业务（可单业务或多租户），后台 graph 运行；线程/run 持久化到 `agent_platform`。 |
 | `persistence.py` | 共享 PostgreSQL 资源：async checkpointer（Lazy 代理）、Store、连接池生命周期。 |
@@ -90,7 +90,7 @@ flowchart TB
 4. 同步 workflow：同步业务的 `business.workflow_subagents()` 返回 compiled 子图，嵌套于领域 Agent（Supervisor → `task` → 领域 → 子图）。
 5. 异步 workflow：异步业务的 `business.async_subagents()` 返回 deepagents `AsyncSubAgent` dict（`graph_id` = workflow id，`url` 按 `<BIZ>_PROTOCOL_URL > PROTOCOL_SHARED_URL > AGENT_PROTOCOL_URL`解析）。
 6. `AGUI_AGENT_DOMAIN` 只提示优先同步领域，不负责启用业务，也不能选择异步-only 业务。
-7. 护栏：`ToolCallLimitMiddleware`（Supervisor：全局 + `start_async_task`/`task` 分工具；同步领域 Agent：全局 + `<server>_mcp` 分工具）；工具运行期错误统一 `ToolException` → ToolMessage，不再炸 run；守卫失败（越界/坏文件）返回结构化 `status:"failed"`。
+7. 工具运行期错误统一 `ToolException` → ToolMessage，不再炸 run；守卫失败（越界/坏文件）返回结构化 `status:"failed"`。
 
 ## Resume 数据流
 
@@ -115,15 +115,14 @@ flowchart LR
   #
 ```
 
-- 单份/批量解析通过异步 task handlers 运行；`needs_review` 与守卫失败均以结构化结果返回，不落库、不抛穿 Supervisor。
-- 批量 fan-out 是自定义 LangGraph `Send`（≤100 项、并发 4、逐项结果），不是 DeepAgents Interpreter `task()`。
+- 简历解析通过异步 task handlers 运行；`needs_review` 与守卫失败均以结构化结果返回，不落库、不抛穿 Supervisor。
 - 解析输入来自共享目录，Compose 中 app 与 agent-server 只读挂载；路径越界会被 `check_file` 拒绝。
 
 ### 检索与持久化边界
 
 - resume 为异步-only，不向 Supervisor 暴露同步领域 Agent 或 MCP 搜索/CRUD 工具；后台解析图通过 `MCPResumeRepository` 经 MCP 服务访问候选人数据，不直连业务表。
 - `subagents/resume/mcp/store.py` 是简历业务数据唯一的 PostgreSQL 读写边界（运行在 resume-mcp 独立进程内）。
-- resume 的 MCP client 由 PDF workflow 的 `MCPResumeRepository` 使用 `RESUME_MCP_URL` 访问；URL 指向 LiteLLM 代理，LiteLLM 上游路由到独立的 resume MCP 服务（`config/litellm/config.yaml` 的 `mcp_servers.resume_mcp`）。
+- resume 的 MCP client 由 PDF workflow 的 `MCPResumeRepository` 通过 `langchain.mcp.MCPAdapter` 访问；连接声明为 `MCPConfig`，URL 取 `RESUME_MCP_URL`，指向 LiteLLM 代理，LiteLLM 上游路由到独立的 resume MCP 服务（`config/litellm/config.yaml` 的 `mcp_servers.resume_mcp`）。
 
 ## 异步后台任务（Agent Protocol）
 

@@ -1,5 +1,5 @@
-from collections.abc import Callable, Mapping, Sequence
 import logging
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -13,12 +13,10 @@ from langgraph.graph.state import CompiledStateGraph
 from langgraph.store.memory import InMemoryStore
 from langgraph.types import Checkpointer
 
-from compony_agents.agents.guardrails import supervisor_limits
 from compony_agents.agents.registry import load_agent
 from compony_agents.agents.runtime import create_domain_subagents
 from compony_agents.persistence import get_postgres_resources
 from compony_agents.settings import get_settings
-from compony_agents.subagents import spec as subagent_spec
 from compony_agents.subagents.registry import (
     enabled_businesses,
     synchronous_businesses,
@@ -53,8 +51,8 @@ def create_main_graph(
     businesses = enabled_businesses(settings)
     validate_business_services(businesses, settings)
     sync_businesses = synchronous_businesses(businesses)
-    business_domains = [business.NAME for business in sync_businesses]
-    async_business_domains = {business.NAME for business in businesses} - set(business_domains)
+    business_domains = [business.name for business in sync_businesses]
+    async_business_domains = {business.name for business in businesses} - set(business_domains)
     configured_domain = getattr(settings, "agui_agent_domain", "") or ""
     if configured_domain in async_business_domains:
         logger.warning(
@@ -123,17 +121,17 @@ def create_main_graph(
     }
     workflow_subagents_by_domain: dict[str, list[CompiledSubAgent]] = {}
     for business in sync_businesses:
-        selected_domain_tools.setdefault(business.NAME, []).extend(business.tools(settings))
+        selected_domain_tools.setdefault(business.name, []).extend(business.tools(settings))
         built = business.workflow_subagents(
             model,
             checkpointer=(
                 checkpointer or (resources.checkpointer if resources is not None else None)
             ),
         )
-        workflow_subagents_by_domain[business.NAME] = built
+        workflow_subagents_by_domain[business.name] = built
         # The business may not promise graphs it does not build (or build graphs it
         # never declared): with several businesses this drift is invisible in the UI.
-        subagent_spec.validate_sync_graphs(business, {item["name"] for item in built})
+        business.validate_sync_graphs({item["name"] for item in built})
 
     subagents: list[SubAgent | CompiledSubAgent | AsyncSubAgent] = [
         *create_domain_subagents(
@@ -154,7 +152,7 @@ def create_main_graph(
         tools=[*(tools or [])],
         # system_prompt=system_prompt,
         subagents=subagents,
-        middleware=[*supervisor_limits(settings), *(middleware or [])],
+        middleware=list(middleware or []),
         checkpointer=(
             checkpointer
             if checkpointer is not None

@@ -90,11 +90,11 @@ open("data/resumes/fake.pdf", "wb").write(b"not a pdf at all")
 
 ## 4. Resume 的注册形态
 
-`resume` 是异步业务：Supervisor 只注册 `resume-async-pdf-parse` 和
-`resume-async-batch-parse`，不会注册同步 `resume` 领域 Agent 或 `resume_parser`
-同步子 Agent。`AGUI_AGENT_DOMAIN` 不能把异步业务改成同步；执行入口见下一节。
+`resume` 是异步业务：Supervisor 只注册 `resume-async-pdf-parse`，不会注册同步
+`resume` 领域 Agent 或 `resume_parser` 同步子 Agent。`AGUI_AGENT_DOMAIN` 不能把
+异步业务改成同步；执行入口见下一节。
 
-## 5. 调用 API:异步后台任务(resume.pdf_parse / resume.batch_parse)
+## 5. 调用 API:异步后台任务(resume.pdf_parse)
 
 长任务走 deepagents 原生 AsyncSubAgent:Supervisor 用 `start_async_task` 把 run 提交到 resume 业务的 Agent Protocol server(`agent-server`,即 `compony_agents.protocol_server`,assistant_id=workflow id),立即拿到 task id;`check_async_task` 查询。
 
@@ -126,8 +126,6 @@ curl -N -s http://localhost:8000/agent \
    ```
 
 4. 也可直接调协议服务器验证(不经 Supervisor):`POST /threads` → `POST /threads/{id}/runs`(body 带 `assistant_id`)→ 轮询 `GET /threads/{id}/runs/{run_id}`。契约见 [agent-protocol.md](./api/agent-protocol.md)。
-
-批量解析同理:assistant_id 用 `resume.batch_parse`,payload 为 `{"file_paths": [...]}`(或消息内容直接给 JSON);预期逐项返回结果,单项失败不阻断其他项(批次上限 100、并发 4)。
 
 ## 6. 验证与失败场景
 

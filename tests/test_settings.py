@@ -10,10 +10,6 @@ from compony_agents.settings import BusinessConfig, Settings
     ("setting", "value"),
     [
         ("protocol_server_port", 0),
-        ("subagent_tool_thread_limit", -1),
-        ("subagent_tool_run_limit", -1),
-        ("start_async_task_run_limit", -1),
-        ("task_delegate_run_limit", -1),
     ],
 )
 def test_runtime_settings_reject_invalid_values(setting: str, value: int) -> None:

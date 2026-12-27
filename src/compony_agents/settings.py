@@ -172,13 +172,6 @@ class Settings(BaseSettings):
     agent_protocol_url: str = "http://localhost:2024"
     protocol_shared_url: str = ""
 
-    # Sub-agent tool call limits (ToolCallLimitMiddleware) — guard against runaway loops.
-    # Global caps apply across all tools; per-tool caps override for the queue/delegation tools.
-    subagent_tool_thread_limit: int = Field(default=20, ge=0)
-    subagent_tool_run_limit: int = Field(default=10, ge=0)
-    start_async_task_run_limit: int = Field(default=3, ge=0)
-    task_delegate_run_limit: int = Field(default=5, ge=0)
-    mcp_tool_run_limit: int = Field(default=3, ge=0)
     # DeepAgents supervisors run nested domain graphs in one recursion budget; the
     # LangGraph default (25) is too small for sync delegation + async tools.
     agent_recursion_limit: int = Field(default=60, gt=0)

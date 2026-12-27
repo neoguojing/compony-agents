@@ -5,20 +5,12 @@ from collections.abc import Callable
 from functools import lru_cache
 from typing import Any
 
-from mcp.server.fastmcp import FastMCP
+from fastmcp import FastMCP
 
 from compony_agents.settings import get_settings
-from compony_agents.subagents.resume import config
+from compony_agents.subagents.resume.business import ResumeBusiness
 from compony_agents.subagents.resume.mcp.store import PostgresResumeStore
 from compony_agents.subagents.resume.models import ResumeCreate, ResumeUpdate
-
-
-def _server_kwargs() -> dict[str, Any]:
-    return {
-        "host": os.getenv("RESUME_MCP_HOST", "0.0.0.0"),
-        "port": int(os.getenv("RESUME_MCP_PORT", "8002")),
-        "stateless_http": True,
-    }
 
 
 @lru_cache(maxsize=4)
@@ -27,7 +19,7 @@ def _store_for_dsn(dsn: str) -> PostgresResumeStore:
 
 
 def _store() -> PostgresResumeStore:
-    return _store_for_dsn(config.database_url(get_settings()))
+    return _store_for_dsn(ResumeBusiness.database_url(get_settings()))
 
 
 def create_resume(resume: ResumeCreate) -> dict[str, Any]:
@@ -75,7 +67,7 @@ TOOL_FUNCTIONS: tuple[Callable[..., Any], ...] = (
 
 def build_server() -> FastMCP:
     """Return a fresh resume FastMCP; run standalone via `python -m` in its own service."""
-    server = FastMCP("Resume records", **_server_kwargs())
+    server = FastMCP("Resume records")
     for tool in TOOL_FUNCTIONS:
         server.tool()(tool)
     return server
@@ -86,4 +78,9 @@ mcp = build_server()
 
 
 if __name__ == "__main__":
-    mcp.run(transport="streamable-http")
+    mcp.run(
+        transport="streamable-http",
+        host=os.getenv("RESUME_MCP_HOST", "0.0.0.0"),
+        port=int(os.getenv("RESUME_MCP_PORT", "8002")),
+        stateless_http=True,
+    )

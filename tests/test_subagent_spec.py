@@ -1,16 +1,15 @@
-"""Business contract tests: the SUBAGENTS declaration is the single source of truth.
+"""Business contract tests: the Business.subagents declaration is the single source of truth.
 
 These tests exist to prove the constraints actually fire. A validation that no test
 can trigger is not a constraint — it is dead code that makes the next business author
 believe they are covered.
 """
 
-from types import SimpleNamespace
-
 import pytest
 
 from compony_agents.subagents import spec
-from compony_agents.subagents.resume import business as resume_business
+from compony_agents.subagents.business import Business
+from compony_agents.subagents.resume.business import ResumeBusiness
 from compony_agents.subagents.spec import SubagentSpec
 
 
@@ -166,80 +165,84 @@ def test_validate_specs_forces_namespacing_across_businesses() -> None:
         spec.validate_specs("talent", [SubagentSpec(name="a", description="x", graph_id="parse")])
 
 
-def _module(specs: list[SubagentSpec] | None = None, **attrs: object) -> SimpleNamespace:
-    base = {"NAME": "talent", "SUBAGENTS": _sync_specs() if specs is None else specs}
+def _business(specs: list[SubagentSpec] | None = None, **attrs: object) -> Business:
+    base: dict[str, object] = {
+        "name": "talent",
+        "description": "Test business.",
+        "subagents": tuple(_sync_specs() if specs is None else specs),
+    }
     base.update(attrs)
-    return SimpleNamespace(**base)  # type: ignore[arg-type]
+    return type("TestBusiness", (Business,), base)()
 
 
 def test_validate_sync_graphs_reports_both_directions_of_drift() -> None:
-    module = _module()
+    business = _business()
     ok = {"intake", "bulk_scan"}
-    spec.validate_sync_graphs(module, ok)  # no raise
+    business.validate_sync_graphs(ok)  # no raise
 
     with pytest.raises(RuntimeError, match="declared but not provided: bulk_scan"):
-        spec.validate_sync_graphs(module, {"intake"})
+        business.validate_sync_graphs({"intake"})
 
     with pytest.raises(RuntimeError, match="provided but not declared: mystery"):
-        spec.validate_sync_graphs(module, {*ok, "mystery"})
+        business.validate_sync_graphs({*ok, "mystery"})
 
 
 def test_validate_task_handlers_keeps_the_carrier_honest() -> None:
-    module = _module(_async_specs())
+    business = _business(_async_specs())
     handlers = {"talent.intake_run": object(), "talent.bulk_scan": object()}
-    spec.validate_task_handlers(module, handlers)  # no raise
+    business.validate_task_handlers(handlers)  # no raise
 
     # A declared background run with no handler = "Unknown assistant" at first use.
     with pytest.raises(RuntimeError, match="declared but not provided: talent.bulk_scan"):
-        spec.validate_task_handlers(module, {"talent.intake_run": object()})
+        business.validate_task_handlers({"talent.intake_run": object()})
 
     # A handler nobody declared is unreachable and squats an assistant id.
     with pytest.raises(RuntimeError, match="provided but not declared: talent.ghost"):
-        spec.validate_task_handlers(
-            module,
-            {**handlers, "talent.ghost": object()},  # type: ignore[dict-item]
+        business.validate_task_handlers(
+            {**handlers, "talent.ghost": object()},
         )
 
 
-def test_stubs_without_a_declaration_are_left_alone() -> None:
-    # A business that predates SUBAGENTS (or a test stub) must not fail assembly.
-    legacy = SimpleNamespace(NAME="talent")
-    spec.validate_sync_graphs(legacy, {"anything"})
-    spec.validate_task_handlers(legacy, {"talent.anything": object()})
-    assert spec.specs_of(legacy) == []
+def test_businesses_without_a_declaration_are_left_alone() -> None:
+    stub = _business([])
+    stub.validate_sync_graphs({"anything"})
+    stub.validate_task_handlers({"talent.anything": object()})
+    assert stub.subagent_specs == []
 
 
 def test_resume_declares_and_derives_instead_of_hand_keeping_two_tables() -> None:
-    specs = spec.specs_of(resume_business)
-    assert [entry.name for entry in specs] == ["resume_parser", "resume_batch_parser"]
+    resume = ResumeBusiness()
+    specs = resume.subagent_specs
+    assert [entry.name for entry in specs] == ["resume_parser"]
     assert all(entry.background for entry in specs)
 
-    # The module constants are views of SUBAGENTS, so they cannot drift from it.
-    assert resume_business.WORKFLOW_SUBAGENTS == {}
-    assert resume_business.WORKFLOW_SUBAGENTS == spec.workflow_map("resume", specs)
-    assert resume_business.ASYNC_ASSISTANTS == spec.async_assistants("resume", specs)
-    assert {a["graph_id"] for a in resume_business.ASYNC_ASSISTANTS} == {
+    # The derived properties are views of subagents, so they cannot drift from it.
+    assert resume.workflow_map == {}
+    assert resume.workflow_map == spec.workflow_map("resume", specs)
+    assert resume.async_assistants == spec.async_assistants("resume", specs)
+    assert {a["graph_id"] for a in resume.async_assistants} == {
         "resume.pdf_parse",
-        "resume.batch_parse",
     }
-    spec.validate_specs("resume", specs)
+    resume.validate()
 
 
 def test_resume_sync_graphs_match_their_declaration(build_model: object) -> None:
     # Real assertion on real builders: the declaration and the compiled subagents
     # must agree, or the supervisor advertises a delegation target that is not there.
-    built = resume_business.workflow_subagents(build_model)  # type: ignore[arg-type]
+    resume = ResumeBusiness()
+    built = resume.workflow_subagents(build_model)  # type: ignore[arg-type]
 
-    spec.validate_sync_graphs(resume_business, {item["name"] for item in built})
+    resume.validate_sync_graphs({item["name"] for item in built})
     assert built == []
-    assert spec.graph_subagent_names("resume", spec.specs_of(resume_business)) == set()
+    assert spec.graph_subagent_names("resume", resume.subagent_specs) == set()
 
 
 def test_resume_task_handlers_serve_exactly_the_background_declaration(
     build_model: object,
 ) -> None:
-    handlers = resume_business.task_handlers(build_model, None)  # type: ignore[arg-type]
+    resume = ResumeBusiness()
+    handlers = resume.task_handlers(build_model, None)  # type: ignore[arg-type]
 
-    # A rename in tasks.py breaks here, not on a user's async run.
-    spec.validate_task_handlers(resume_business, handlers)
-    assert set(handlers) == spec.background_graph_ids("resume", spec.specs_of(resume_business))
+    # A rename in the handler mapping breaks here, not on a user's async run.
+    resume.validate_task_handlers(handlers)
+    assert set(handlers) == spec.background_graph_ids("resume", resume.subagent_specs)

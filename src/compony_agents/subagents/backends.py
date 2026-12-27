@@ -9,8 +9,8 @@ implementation never touches a business.
 ``agent_protocol`` (the self-hosted Agent Protocol server in ``protocol_server/``) is
 the default and currently the only shipped backend — an implementation detail of the
 platform, not part of the business contract. A business that needs a different carrier
-sets ``ASYNC_BACKEND`` (whole business) or ``backend=`` on one spec; tests register a
-stand-in to prove the seam is real.
+sets ``async_backend`` on the ``Business`` class (whole business) or ``backend=`` on
+one spec; tests register a stand-in to prove the seam is real.
 """
 
 from __future__ import annotations
@@ -97,23 +97,22 @@ def get_backend(name: str) -> AsyncBackend:
     return backend
 
 
-def build_async_subagents(module: Any, settings: Any) -> list[Any]:
+def build_async_subagents(business: Any, settings: Any) -> list[Any]:
     """Turn a business's background declarations into supervisor-visible specs.
 
     This is the only place that couples a background subagent to a carrier, so the
     business surface stays free of protocol-server knowledge.
     """
-    business_id = getattr(module, "NAME", "")
-    default_backend = getattr(module, "ASYNC_BACKEND", DEFAULT_BACKEND) or DEFAULT_BACKEND
+    default_backend = business.async_backend or DEFAULT_BACKEND
     specs: list[Any] = []
-    for assistant in getattr(module, "ASYNC_ASSISTANTS", ()) or ():
+    for assistant in business.async_assistants:
         backend = get_backend(assistant.get("backend") or default_backend)
-        spec = backend.resolve(business_id, assistant, settings)
+        spec = backend.resolve(business.name, assistant, settings)
         if spec is not None:
             specs.append(spec)
     return specs
 
 
-def hosted_graph_ids(module: Any) -> set[str]:
+def hosted_graph_ids(business: Any) -> set[str]:
     """Graph ids this business expects a carrier to serve."""
-    return {assistant["graph_id"] for assistant in getattr(module, "ASYNC_ASSISTANTS", ()) or ()}
+    return {assistant["graph_id"] for assistant in business.async_assistants}

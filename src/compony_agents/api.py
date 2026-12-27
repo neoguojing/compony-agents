@@ -60,7 +60,7 @@ def list_agents() -> dict[str, object]:
     settings = get_settings()
     businesses = enabled_businesses(settings)
     sync_businesses = synchronous_businesses(businesses)
-    enabled_domains = {business.NAME for business in sync_businesses}
+    enabled_domains = {business.name for business in sync_businesses}
     agents = [
         agent
         for agent in discover_agents(settings.agent_config_dir)
@@ -69,12 +69,12 @@ def list_agents() -> dict[str, object]:
     subagents_by_domain = {agent.domain: list(agent.subagents) for agent in agents}
     async_by_domain: dict[str, list[str]] = {}
     for business in sync_businesses:
-        subagents = subagents_by_domain.setdefault(business.NAME, [])
-        for subagent_name in business.WORKFLOW_SUBAGENTS.values():
+        subagents = subagents_by_domain.setdefault(business.name, [])
+        for subagent_name in business.workflow_map.values():
             if subagent_name not in subagents:
                 subagents.append(subagent_name)
     for business in businesses:
-        async_by_domain[business.NAME] = [spec["name"] for spec in business.ASYNC_ASSISTANTS]
+        async_by_domain[business.name] = [spec["name"] for spec in business.async_assistants]
     return {
         "agents": [
             {

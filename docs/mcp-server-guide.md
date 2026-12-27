@@ -15,19 +15,11 @@ subagents/talent/mcp/
 
 ```python
 import os
-from mcp.server.fastmcp import FastMCP
+from fastmcp import FastMCP
 
 from compony_agents.settings import get_settings
 from compony_agents.subagents.talent.mcp.store import PostgresTalentStore
 from compony_agents.subagents.talent.models import TalentCreate, TalentUpdate
-
-
-def _server_kwargs():
-    return {
-        "host": os.getenv("TALENT_MCP_HOST", "0.0.0.0"),
-        "port": int(os.getenv("TALENT_MCP_PORT", "8003")),  # 每业务独立端口
-        "stateless_http": True,  # 免会话管理，横向友好
-    }
 
 
 def create_talent(talent: TalentCreate) -> dict:
@@ -44,7 +36,7 @@ TOOL_FUNCTIONS = (create_talent, search_talent)  # 工具=普通函数，便于�
 
 
 def build_server() -> FastMCP:
-    server = FastMCP("Talent records", **_server_kwargs())
+    server = FastMCP("Talent records")
     for tool in TOOL_FUNCTIONS:
         server.tool()(tool)
     return server
@@ -54,7 +46,12 @@ mcp = build_server()  # 模块级实例：测试用 + 独立运行
 
 
 if __name__ == "__main__":
-    mcp.run(transport="streamable-http")
+    mcp.run(
+        transport="streamable-http",
+        host=os.getenv("TALENT_MCP_HOST", "0.0.0.0"),
+        port=int(os.getenv("TALENT_MCP_PORT", "8003")),  # 每业务独立端口
+        stateless_http=True,  # 免会话管理，横向友好
+    )
 ```
 
 要点：
@@ -106,28 +103,31 @@ LiteLLM 暴露 `/talent_mcp/mcp`，鉴权复用 `LITELLM_MASTER_KEY`（header `x
 
 ## 4. 业务侧接线（一处声明）
 
-`subagents/talent/business.py`——连接 + allowlist 都在代码里（env 由类型化 settings 解析，无配置文件）：
+`subagents/talent/business.py`——连接 + allowlist 都在业务类里（env 由类型化 settings 解析，无配置文件）：
 
 ```python
-MCP_SERVER = "talent"
-MCP_TOOLS = ["create_talent", "search_talents"]
+class TalentBusiness(Business):
+    name = "talent"
+    description = "Talent pool search and management."
+    memory_enabled = True
+    mcp_server = "talent"
+    mcp_tools = ("create_talent", "search_talents")
 
-
-def mcp_connection(settings):
-    return {
-        "transport": "streamable_http",
-        "url": settings.talent_mcp_url,  # → http://litellm:4000/talent_mcp/mcp
-        "headers": {"x-litellm-api-key": f"Bearer {settings.litellm_master_key}"},
-    }
-
-
-def tools(settings):
-    declared = []
-    if MEMORY_ENABLED:
-        declared.extend(create_memory_tools(NAME))
-    declared.append(create_mcp_proxy_tool(MCP_SERVER, mcp_connection(settings), MCP_TOOLS))
-    return declared
+    def mcp_connection(self, settings):
+        return {
+            "mcpServers": {
+                self.mcp_server: {
+                    "url": settings.talent_mcp_url,  # → http://litellm:4000/talent_mcp/mcp
+                    "headers": {"x-litellm-api-key": f"Bearer {settings.litellm_master_key}"},
+                }
+            }
+        }
 ```
+
+连接声明采用标准 `MCPConfig`（`mcpServers`）结构。基类 `Business.tools()` 会按
+`memory_enabled` 与 `mcp_server`/`mcp_tools` 自动创建记忆工具，并通过
+`langchain.mcp.MCPAdapter` 发现该 MCP 服务暴露的工具、按 `mcp_tools` allowlist 过滤后
+作为普通 LangChain 工具传给领域 Agent，无需业务重复实现。
 
 settings/.env.example/compose 相应加类型化字段 `talent_mcp_url`（默认 `http://localhost:4000/talent_mcp/mcp`）；无配置文件环节。
 
@@ -135,8 +135,8 @@ settings/.env.example/compose 相应加类型化字段 `talent_mcp_url`（默认
 
 | 路径 | 用途 | 配置来源 |
 | --- | --- | --- |
-| Agent 工具调用 | Supervisor 委派后领域 Agent 查/写业务数据 | `business.mcp_connection()` → `create_mcp_proxy_tool`（每轮限 `MCP_TOOL_RUN_LIMIT` 次） |
-| Workflow 内直连 | LangGraph 节点里入库（如 PDF 解析后 `create_resume`） | `<BIZ>_MCP_URL` env → 自写 repository（参照 `resume/mcp_repository.py`，用 `streamablehttp_client(url, headers=...)`） |
+| Agent 工具调用 | Supervisor 委派后领域 Agent 查/写业务数据 | `business.mcp_connection()` → `langchain.mcp.MCPAdapter`（`Business.tools()` 自动加载并过滤 allowlist） |
+| Workflow 内直连 | LangGraph 节点里入库（如 PDF 解析后 `create_resume`） | `<BIZ>_MCP_URL` env → repository 内用 `agents.mcp.load_mcp_tools(...)` + `MCPAdapter`（参照 `resume/mcp_repository.py`） |
 
 ## 6. 测试与验收
 
@@ -164,5 +164,5 @@ curl -s localhost:8000/agents | grep talent   # 业务已注册
 - [ ] store 是业务库唯一读写点，Agent/协议服务器不直连
 - [ ] MCP 服务无自证鉴权，靠 LiteLLM key + 内网隔离；不发布宿主机端口
 - [ ] `TOOL_FUNCTIONS` 纯函数、Pydantic 校验在工具入口生效
-- [ ] 连接声明与 allowlist 都收敛在 `business.py`（`mcp_connection` + `MCP_TOOLS`）
+- [ ] 连接声明与 allowlist 都收敛在 `business.py` 的业务类（`mcp_connection` + `mcp_tools`）
 - [ ] 独立部署失败不影响其他业务（进程级隔离是每业务一服务的收益）

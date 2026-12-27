@@ -15,10 +15,10 @@ def _namespace(module_id: str, runtime: ToolRuntime) -> tuple[str, str, str]:
 
 
 def create_memory_tools(module_id: str) -> list[BaseTool]:
-    """Create tools whose memory is isolated by business module and user/thread."""
+    """Create tools whose memory is isolated by business and user/thread."""
 
     def remember_memory(key: str, content: str, runtime: ToolRuntime) -> str:
-        """Store a concise, durable fact for this business module and user."""
+        """Store a concise, durable fact for this business and user."""
         if not key.strip() or len(key) > 160:
             raise ValueError("Memory key must contain 1 to 160 characters.")
         if not content.strip() or len(content) > 8000:
@@ -33,7 +33,7 @@ def create_memory_tools(module_id: str) -> list[BaseTool]:
         return "Memory saved."
 
     def recall_memory(query: str, runtime: ToolRuntime) -> str:
-        """Search durable facts stored for this business module and user."""
+        """Search durable facts stored for this business and user."""
         if not query.strip():
             raise ValueError("Memory search query must not be empty.")
         if runtime.store is None:
