@@ -152,7 +152,7 @@ def create_main_graph(
     return create_deep_agent(
         model=model,
         tools=[*(tools or [])],
-        system_prompt=system_prompt,
+        # system_prompt=system_prompt,
         subagents=subagents,
         middleware=[*supervisor_limits(settings), *(middleware or [])],
         checkpointer=(

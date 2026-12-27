@@ -1,7 +1,7 @@
 .PHONY: help uv-check venv install shell lint format test check api-docs build docker-build docker-build-app docker-build-litellm clean clean-venv run run-resume-mcp run-protocol-server up down logs
 
 UV ?= uv
-PYTHON ?= python3
+PYTHON ?= 3.12
 
 help:
 	@printf "%s\n" "install           Install project and development dependencies" \
