@@ -113,7 +113,7 @@ return create_deep_agent(model=model, subagents=subagents,
 `protocol_server/server.py:build_production_app()`：
 
 ```python
-business = BUSINESSES[settings.protocol_business]  # PROTOCOL_BUSINESS=resume
+business_modules = protocol_businesses(settings)  # PROTOCOL_BUSINESSES=resume,talent
 registry.update(business.task_handlers(model, resources.checkpointer))
 # registry: {"resume.pdf_parse": handler, "resume.batch_parse": handler}
 ```

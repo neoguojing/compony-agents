@@ -19,7 +19,11 @@ _PACKAGE_ROOT = Path(__file__).resolve().parent
 def _dotenv_values_for(path: str) -> dict[str, str]:
     """Parsed env file for one path; a missing or unreadable file yields nothing."""
     try:
-        return dict(dotenv_values(Path(path)))
+        return {
+            key: value
+            for key, value in dotenv_values(Path(path)).items()
+            if isinstance(key, str) and isinstance(value, str)
+        }
     except OSError:
         return {}
 
@@ -92,9 +96,12 @@ class BusinessConfig:
             ) from error
 
     def get_bool(self, key: str, default: bool = False) -> bool:
-        raw = self.get(key).strip().lower()
-        if not raw:
+        found = self.lookup(key)
+        if found is None:
             return default
+        raw = found.strip().lower()
+        if not raw:
+            return False
         return raw not in {"0", "false", "no", "off"}
 
 

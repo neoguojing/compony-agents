@@ -81,7 +81,7 @@ flowchart TB
 | `agents/` | Supervisor 组装、领域 runtime（agent.md/skills/memory 挂载）、MCP client 聚合、工具调用护栏（guardrails）。 |
 | `subagents/` | **业务自包含目录**：`registry.py` 代码注册表 + 每业务一个目录（`business.py` 声明面、`agent.md`、`skills/`、`mcp/` server、领域代码与 LangGraph）。 |
 | `subagents/<biz>/mcp/` | 每业务独立的 MCP 服务（FastMCP + 业务 store），独立进程/独立 compose 服务部署，LiteLLM 按业务配上游。 |
-| `protocol_server/` | 自托管 Agent Protocol server：每业务一个实例（`PROTOCOL_BUSINESS`），托管该业务 AsyncSubAgent 的后台 graph 运行；线程/run 持久化到 `agent_platform`。 |
+| `protocol_server/` | 自托管 Agent Protocol server：每实例由 `PROTOCOL_BUSINESSES` 选择托管的业务（可单业务或多租户），后台 graph 运行；线程/run 持久化到 `agent_platform`。 |
 | `persistence.py` | 共享 PostgreSQL 资源：async checkpointer（Lazy 代理）、Store、连接池生命周期。 |
 
 > 已删除的旧机制：`config/modules` manifest 层、`domains/` 顶层包、独立部署的 `mcp_servers/` 服务、自研 `workers/` + `platform/tasks` 持久队列。后台任务能力由 AsyncSubAgent + agent-server 承担；业务注册由代码注册表承担。
@@ -92,7 +92,7 @@ flowchart TB
 2. 每个业务目录即一个领域 Agent：运行时从 `subagents/<biz>/agent.md` 加载 instructions，自动挂载 `skills/` 与 prompt-only 子 Agent。
 3. 领域工具按业务装配：`business.tools()` 返回 memory 工具（受 `MEMORY_ENABLED`）与 MCP 代理工具（allowlist 与连接均来自 `business.py` 代码声明）；工具只注入本领域 Agent，不暴露给 Supervisor 或其他业务。
 4. 同步 workflow：`business.workflow_subagents()` 返回 compiled 子图，嵌套在领域 Agent 内（Supervisor → `task` → 领域 → 子图）。
-5. 异步 workflow：`business.async_subagents()` 返回 deepagents `AsyncSubAgent` dict（`graph_id` = workflow id，`url` = `AGENT_PROTOCOL_URL`）；未配置 URL 时 Supervisor 不出现 async 工具。
+5. 异步 workflow：`business.async_subagents()` 返回 deepagents `AsyncSubAgent` dict（`graph_id` = workflow id，`url` 按 `<BIZ>_PROTOCOL_URL > PROTOCOL_SHARED_URL > AGENT_PROTOCOL_URL`解析）；未配置有效 URL 时 Supervisor 不出现 async 工具。
 6. `AGUI_AGENT_DOMAIN` 只提示优先领域，不负责启用业务。
 7. 护栏：`ToolCallLimitMiddleware`（Supervisor：全局 + `start_async_task`/`task` 分工具；领域 Agent：全局 + `<server>_mcp` 分工具）；工具运行期错误统一 `ToolException` → ToolMessage，不再炸 run；守卫失败（越界/坏文件）返回结构化 `status:"failed"`。
 
@@ -136,7 +136,7 @@ flowchart LR
 | 执行 | 业务专属 `agent-server` 进程：`assistant_id` → `business.task_handlers()` 注册的 graph handler，`asyncio.create_task` 真取消。 |
 | 状态 | `pending → running → success/error/cancelled`，落 `agent_platform.protocol_threads`（messages/values）与 `protocol_runs`。 |
 | 语义 | run 由协议服务器进程承载，与 API 请求生命周期解耦；重启后 thread/run 状态可查（执行本身不自动重放，at-most-once per run）。 |
-| 部署 | 每业务一个实例（compose `agent-server` + `PROTOCOL_BUSINESS`）；未来业务复制服务块即可。 |
+| 部署 | 每实例可托管一个或多个业务（compose `agent-server` + `PROTOCOL_BUSINESSES`）；隔离部署复制服务块即可。 |
 
 与官方关系：这是 deepagents `AsyncSubAgent` 契约的**自托管实现**（对齐官方 `examples/async-subagent-server`，持久化换用 PostgreSQL），不是 LangGraph Platform 商业服务器；`langgraph.json` 不需要。
 

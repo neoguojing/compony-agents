@@ -46,7 +46,7 @@ services:
       timeout: 5s
       retries: 3
 
-  # One Agent Protocol server instance per business (PROTOCOL_BUSINESS).
+  # One Agent Protocol server instance per business (PROTOCOL_BUSINESSES).
   # Future businesses add their own service block pointing at the same image.
   agent-server:
     image: compony-agents:local
@@ -65,7 +65,7 @@ services:
       DATABASE_URL: postgresql://${POSTGRES_USER:-admin}:${POSTGRES_PASSWORD:-123456}@postgres:5432/agent_platform
       RESUME_MCP_URL: http://litellm:4000/resume_mcp/mcp
       RESUME_FILE_DIR: /var/lib/compony-agents/resumes
-      PROTOCOL_BUSINESS: resume
+      PROTOCOL_BUSINESSES: resume
       PROTOCOL_SERVER_HOST: 0.0.0.0
       PROTOCOL_SERVER_PORT: "2024"
       PROTOCOL_API_KEY: ${PROTOCOL_API_KEY:-}

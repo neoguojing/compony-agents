@@ -44,6 +44,22 @@ def test_business_config_resolves_env_namespace(monkeypatch: pytest.MonkeyPatch)
     assert BusinessConfig("other").get("mcp_url") == ""
 
 
+def test_business_config_ignores_unset_dotenv_entries(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    env_file = tmp_path / "contract.env"
+    env_file.write_text("TALENT_MCP_URL=\nTALENT_ENABLED=\n", encoding="utf-8")
+    monkeypatch.delenv("TALENT_MCP_URL", raising=False)
+    monkeypatch.delenv("TALENT_ENABLED", raising=False)
+
+    config = BusinessConfig("talent", (str(env_file),))
+
+    assert config.lookup("mcp_url") == ""
+    assert config.get("mcp_url", "fallback") == ""
+    assert config.get_bool("enabled", True) is False
+
+
 def test_business_protocol_url_resolution_order(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("RESUME_PROTOCOL_URL", raising=False)
     monkeypatch.delenv("TALENT_PROTOCOL_URL", raising=False)

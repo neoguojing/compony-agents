@@ -1,6 +1,6 @@
 # agent-server 服务接口（Agent Protocol）
 
-来源：`src/compony_agents/protocol_server/`。每业务一个实例（`PROTOCOL_BUSINESS` 选择），托管该业务 AsyncSubAgent 的后台执行。基础地址：本机 `http://localhost:${PROTOCOL_SERVER_PORT:-2024}`；Compose `http://agent-server:2024`。
+来源：`src/compony_agents/protocol_server/`。每实例可通过 `PROTOCOL_BUSINESSES` 选择一个或多个业务（逗号分隔，或 `*`），托管这些业务的 AsyncSubAgent 后台执行。基础地址：本机 `http://localhost:${PROTOCOL_SERVER_PORT:-2024}`；Compose `http://agent-server:2024`。
 
 ## 端点（LangGraph SDK / AsyncSubAgentMiddleware 契约）
 

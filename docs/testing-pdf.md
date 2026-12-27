@@ -196,7 +196,7 @@ uv run --extra dev pytest tests/test_pdf_parser.py tests/test_pdf_parser_real.py
 # DATABASE_URL 默认已指向 localhost:5432(先按 develop.md §3 起本机 PostgreSQL);
 # .env 另设 RESUME_FILE_DIR=<本机绝对路径>/data/resumes、RESUME_MCP_URL 指向可访问的 MCP
 make run          # 终端 1:API :8000
-make run-protocol-server   # 终端 2:后台任务协议服务器(PROTOCOL_BUSINESS=resume,测第 5 节需要)
+make run-protocol-server   # 终端 2:后台任务协议服务器(PROTOCOL_BUSINESSES=resume,测第 5 节需要)
 make run-resume-mcp      # 终端 3:resume 业务 MCP 服务(第 4/5 节入库/检索需要)
 ```
 

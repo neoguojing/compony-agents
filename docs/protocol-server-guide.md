@@ -25,12 +25,12 @@ def task_handlers(model, checkpointer) -> dict[str, Awaitable]:  # graph_id → 
 服务器是通用的，按业务参数化启动：
 
 ```bash
-PROTOCOL_BUSINESS=talent \
+PROTOCOL_BUSINESSES=talent \
 DATABASE_URL=postgresql://admin:123456@localhost:5432/agent_platform \
 python -m compony_agents.protocol_server        # make run-protocol-server
 ```
 
-启动时自动：连接 PostgreSQL → 建 `protocol_threads`/`protocol_runs` 表 → 加载 `BUSINESSES[talent].task_handlers()` → 监听 `PROTOCOL_SERVER_PORT`（默认 2024）。`PROTOCOL_BUSINESS` 未注册会启动即报错。
+启动时自动：连接 PostgreSQL → 建 `protocol_threads`/`protocol_runs` 表 → 加载 `BUSINESSES[talent].task_handlers()` → 监听 `PROTOCOL_SERVER_PORT`（默认 2024）。`PROTOCOL_BUSINESSES` 未注册或包含未知业务会启动即报错；使用逗号分隔可让一个实例托管多个业务，`*` 可托管全部已注册业务。
 
 ## 2. Compose 服务块（复制 agent-server 改两处）
 
@@ -46,7 +46,7 @@ python -m compony_agents.protocol_server        # make run-protocol-server
       OPENAI_BASE_URL: ${LITELLM_BASE_URL:-http://litellm:4000/v1}
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:-local-dev-master-key-change-this}
       DATABASE_URL: postgresql://${POSTGRES_USER:-admin}:${POSTGRES_PASSWORD:-123456}@postgres:5432/agent_platform
-      PROTOCOL_BUSINESS: talent               # ② 业务 id
+      PROTOCOL_BUSINESSES: talent             # ② 业务 id，可逗号分隔或 *
       PROTOCOL_SERVER_HOST: 0.0.0.0
       PROTOCOL_SERVER_PORT: "2024"            # 容器内固定 2024，宿主机映射换端口
       # 业务自有资源（如 TALENT_MCP_URL / TALENT_FILE_DIR）按需添加
@@ -64,12 +64,13 @@ python -m compony_agents.protocol_server        # make run-protocol-server
 
 ## 3. Supervisor 侧指向
 
-多业务多实例时，`AGENT_PROTOCOL_URL`（全局默认）指向主业务；talent 的 URL 在 `business.async_subagents()` 里覆盖（deepagents spec 支持逐条 `url`）：
+多业务多实例时，Supervisor 按 `<BIZ>_PROTOCOL_URL > PROTOCOL_SHARED_URL > AGENT_PROTOCOL_URL`
+解析异步 carrier；业务声明无需为每个实例写硬编码地址：
 
 ```python
 # subagents/talent/business.py
-spec["url"] = getattr(settings, "talent_protocol_url", "") or settings.agent_protocol_url
-# settings.py 加字段: talent_protocol_url: str = "http://localhost:2025"（compose 内 http://talent-agent-server:2024）
+# backends.py 自动调用 settings.business_protocol_url("talent")
+# app 环境可设置 TALENT_PROTOCOL_URL=http://talent-agent-server:2024
 ```
 
 app 容器 env 同步注入该变量。配置 `PROTOCOL_API_KEY` 时 headers 自动携带。

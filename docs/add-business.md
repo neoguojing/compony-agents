@@ -92,7 +92,7 @@ BUSINESSES = {
 
 ## 5. 每业务一个 Agent Protocol server
 
-`protocol_server` 以 `PROTOCOL_BUSINESS=talent` 选择加载哪个业务的 `task_handlers`。Compose 为每个业务复制一个 `agent-server` 服务块（同镜像、不同 `PROTOCOL_BUSINESS`，见 compose 中 `agent-server` 的注释），Supervisor 端对应配置该实例 URL。
+`protocol_server` 以 `PROTOCOL_BUSINESSES=talent`（逗号分隔可托管多个业务，`*` 可托管全部）选择加载哪些业务的 `task_handlers`。隔离部署时 Compose 为每个业务复制一个 `agent-server` 服务块（同镜像，不同 `PROTOCOL_BUSINESSES`，见 compose 中 `agent-server` 的注释），Supervisor 端通过 `TALENT_PROTOCOL_URL`、`PROTOCOL_SHARED_URL` 或 `AGENT_PROTOCOL_URL` 配置该实例 URL。
 
 ## 6. 启动与验证清单
 
@@ -100,7 +100,7 @@ BUSINESSES = {
 2. `make check`（含 `tests/test_subagents_registry.py` 的业务 surface 契约测试——新业务会被自动遍历校验）。
 3. 起服务后 `GET /agents`：domain/skills/subagents/async_subagents 齐全。
 4. `make run-resume-mcp` 式启动新业务 MCP 后，用 MCP 客户端经 LiteLLM 代理调一个工具（新业务需在 litellm config 添加上游）。
-5. `PROTOCOL_BUSINESS=talent python -m compony_agents.protocol_server` 后 `POST /threads` + `POST /threads/{id}/runs`（assistant_id=workflow id）跑通一次真实执行。
+5. `PROTOCOL_BUSINESSES=talent python -m compony_agents.protocol_server` 后 `POST /threads` + `POST /threads/{id}/runs`（assistant_id=workflow id）跑通一次真实执行。
 6. 端到端：`/agent` 里让 Supervisor 委派新业务（同步与异步各一次）。
 
 ## 7. 语义边界（与官方文档对齐）
