@@ -74,6 +74,7 @@ Supervisor 侧无需感知：`create_main_graph` 遍历注册表，把同步领�
 
 - 连接声明在代码里：`business.mcp_connection(settings)` 返回 `{transport, url, headers}`；env 由类型化 settings 解析，**不使用配置文件**。详见 [mcp-server-guide.md](./mcp-server-guide.md)。
 - 业务自建 MCP server 在 `mcp/server.py` 定义工具并以独立服务部署：`python -m compony_agents.subagents.talent.mcp.server`（compose 复制一个服务块 + 在 `config/litellm/config.yaml` 增加一条 `mcp_servers.talent_mcp.url` 指到该服务）。进程隔离、独立伸缩、按业务授权都在这一层完成。
+- Compose 中 `app`、`agent-server`、各业务 `*-mcp` 共用 `docker/app/Dockerfile` 构建的运行时镜像；该 Dockerfile 的默认 `CMD` 启动 API。`agent-server` 和 MCP 服务分别通过各自的 Compose `command` 覆盖默认 `CMD`，启动 `compony_agents.protocol_server` 或业务 MCP 模块，不需要重复维护 Dockerfile。
 - 领域 Agent 只能看到 `MCP_TOOLS` allowlist；Agent 不直连业务库。
 
 ## 4. 注册业务（唯一改动点）

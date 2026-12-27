@@ -35,7 +35,7 @@ curl -fsS http://localhost:8000/agents   | python3 -m json.tool   # resume + res
 
 配置了 `AGUI_API_KEY` 时,后续所有 `/agent` 请求都要加 `-H "Authorization: Bearer <AGUI_API_KEY>"`。
 
-> 注意:`resume-mcp`、`agent-server` 与 `app` 使用同一镜像。若改过 `docker/app/Dockerfile`(OCR 需要镜像内的 tesseract),先 `docker compose build app` 再 up。
+> 注意:`resume-mcp`、`agent-server` 与 `app` 使用同一运行时镜像，但由各服务的 Compose `command` 启动不同模块（MCP、Protocol server、API）；这些命令会覆盖 Dockerfile 的默认 API `CMD`。若改过 `docker/app/Dockerfile`(OCR 需要镜像内的 tesseract),先 `docker compose build app` 再 up。
 
 ## 3. 准备测试 PDF
 
