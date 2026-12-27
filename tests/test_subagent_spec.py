@@ -14,9 +14,25 @@ from compony_agents.subagents.resume import business as resume_business
 from compony_agents.subagents.spec import SubagentSpec
 
 
-def _specs() -> list[SubagentSpec]:
+def _sync_specs() -> list[SubagentSpec]:
     return [
         SubagentSpec(name="advisor", description="Answers policy questions.", mode="agent"),
+        SubagentSpec(
+            name="intake",
+            description="Runs the intake DAG.",
+            mode="workflow",
+            graph_id="talent.intake_run",
+        ),
+        SubagentSpec(
+            name="bulk_scan",
+            description="Fans out over candidates from interpreter code.",
+            mode="dynamic",
+        ),
+    ]
+
+
+def _async_specs() -> list[SubagentSpec]:
+    return [
         SubagentSpec(
             name="intake",
             description="Runs the intake DAG.",
@@ -36,12 +52,20 @@ def _specs() -> list[SubagentSpec]:
 
 
 def test_views_are_derived_from_one_declaration() -> None:
-    workflow = spec.workflow_map("talent", _specs())
-    assistants = spec.async_assistants("talent", _specs())
+    sync_specs = _sync_specs()
+    workflow = spec.workflow_map("talent", sync_specs)
+    assistants = spec.async_assistants("talent", sync_specs)
 
-    # Only compiled modes appear as nested sync graphs; ``agent`` mode is platform-built.
+    # A sync business exposes compiled graphs under its domain agent.
     assert workflow == {"talent.intake_run": "intake", "talent.bulk_scan": "bulk_scan"}
-    # Only background-capable subagents become async assistants.
+    assert assistants == []
+
+    async_specs = _async_specs()
+    workflow = spec.workflow_map("talent", async_specs)
+    assistants = spec.async_assistants("talent", async_specs)
+
+    # An async business exposes carrier-backed tasks, never duplicate sync graphs.
+    assert workflow == {}
     assert [(a["name"], a["graph_id"]) for a in assistants] == [
         ("talent-async-intake", "talent.intake_run"),
         ("talent-async-bulk_scan", "talent.bulk_scan"),
@@ -84,7 +108,7 @@ def test_native_async_fields_pass_through_only_when_declared() -> None:
 
 
 def test_dynamic_mode_is_what_needs_the_interpreter() -> None:
-    assert spec.needs_interpreter(_specs()) is True
+    assert spec.needs_interpreter(_sync_specs()) is True
     assert spec.needs_interpreter([SubagentSpec("x", "x", mode="workflow")]) is False
 
 
@@ -125,14 +149,25 @@ def test_validate_specs_rejects_collisions_within_a_business() -> None:
         spec.validate_specs("talent", duplicated_async)
 
 
+def test_validate_specs_rejects_mixed_sync_and_async_registration() -> None:
+    with pytest.raises(ValueError, match="mixes synchronous and asynchronous"):
+        spec.validate_specs(
+            "talent",
+            [
+                SubagentSpec(name="sync", description="Sync task."),
+                SubagentSpec(name="async", description="Async task.", background=True),
+            ],
+        )
+
+
 def test_validate_specs_forces_namespacing_across_businesses() -> None:
     # Two businesses both declaring a bare "parse" would silently share one assistant id.
     with pytest.raises(ValueError, match="must be namespaced as 'talent\\.<workflow>'"):
         spec.validate_specs("talent", [SubagentSpec(name="a", description="x", graph_id="parse")])
 
 
-def _module(**attrs: object) -> SimpleNamespace:
-    base = {"NAME": "talent", "SUBAGENTS": _specs()}
+def _module(specs: list[SubagentSpec] | None = None, **attrs: object) -> SimpleNamespace:
+    base = {"NAME": "talent", "SUBAGENTS": _sync_specs() if specs is None else specs}
     base.update(attrs)
     return SimpleNamespace(**base)  # type: ignore[arg-type]
 
@@ -150,7 +185,7 @@ def test_validate_sync_graphs_reports_both_directions_of_drift() -> None:
 
 
 def test_validate_task_handlers_keeps_the_carrier_honest() -> None:
-    module = _module()
+    module = _module(_async_specs())
     handlers = {"talent.intake_run": object(), "talent.bulk_scan": object()}
     spec.validate_task_handlers(module, handlers)  # no raise
 
@@ -177,13 +212,16 @@ def test_stubs_without_a_declaration_are_left_alone() -> None:
 def test_resume_declares_and_derives_instead_of_hand_keeping_two_tables() -> None:
     specs = spec.specs_of(resume_business)
     assert [entry.name for entry in specs] == ["resume_parser", "resume_batch_parser"]
+    assert all(entry.background for entry in specs)
 
     # The module constants are views of SUBAGENTS, so they cannot drift from it.
+    assert resume_business.WORKFLOW_SUBAGENTS == {}
     assert resume_business.WORKFLOW_SUBAGENTS == spec.workflow_map("resume", specs)
     assert resume_business.ASYNC_ASSISTANTS == spec.async_assistants("resume", specs)
-    assert {a["graph_id"] for a in resume_business.ASYNC_ASSISTANTS} == set(
-        resume_business.WORKFLOW_SUBAGENTS
-    )
+    assert {a["graph_id"] for a in resume_business.ASYNC_ASSISTANTS} == {
+        "resume.pdf_parse",
+        "resume.batch_parse",
+    }
     spec.validate_specs("resume", specs)
 
 
@@ -193,9 +231,8 @@ def test_resume_sync_graphs_match_their_declaration(build_model: object) -> None
     built = resume_business.workflow_subagents(build_model)  # type: ignore[arg-type]
 
     spec.validate_sync_graphs(resume_business, {item["name"] for item in built})
-    assert {item["name"] for item in built} == spec.graph_subagent_names(
-        "resume", spec.specs_of(resume_business)
-    )
+    assert built == []
+    assert spec.graph_subagent_names("resume", spec.specs_of(resume_business)) == set()
 
 
 def test_resume_task_handlers_serve_exactly_the_background_declaration(

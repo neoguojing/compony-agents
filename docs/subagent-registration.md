@@ -9,35 +9,28 @@ subagents/registry.py: BUSINESSES = {NAME: business module}     ← ① 唯一�
         │
 create_main_graph(settings)                                      ← ② 运行时装配
         ├── enabled_businesses(settings)        # ENABLED_SUBAGENTS 过滤
-        ├── business.tools(settings)            # 领域专属工具（memory + MCP 代理）
-        ├── business.workflow_subagents(...)    # 同步 CompiledSubAgent（LangGraph）
-        ├── business.async_subagents(settings)  # 异步 AsyncSubAgent dict
-        └── create_domain_subagents(...)        # agent.md/skills/记忆文件 挂载
+        ├── 同步业务 → tools + workflow_subagents + create_domain_subagents
+        └── 异步业务 → async_subagents(settings) # AsyncSubAgent dict
         │
-create_deep_agent(subagents=[*sync, *additional, *async])        ← ③ deepagents 原生消费
+create_deep_agent(subagents=[*sync businesses, *async businesses]) ← ③ 原生消费
 ```
+
+每个业务只能选择同步或异步一种注册模式；业务内混用会在装配时失败。
 
 ## 1. 业务声明：`subagents/<biz>/business.py`
 
-以 resume 为例（`src/compony_agents/subagents/resume/business.py`），一个模块提供五段声明 + 五个工厂：
+以异步-only 的 resume 为例（`src/compony_agents/subagents/resume/business.py`），唯一声明为：
 
 ```python
-NAME = "resume"                       # = 目录名 = agent.md 所在域
-MEMORY_ENABLED = True                 # 是否注入 resume_remember/recall_memory
-WORKFLOW_SUBAGENTS = {"resume.pdf_parse": "resume_parser", ...}   # workflow id → 子 Agent 名
-ASYNC_ASSISTANTS = [{"name": "resume-async-pdf-parse",
-                     "description": "...", "graph_id": "resume.pdf_parse"}, ...]
-MCP_SERVER = "resume"                 # MCP server 名（代理工具名 = resume_mcp）
-MCP_TOOLS = ["create_resume", "get_resume", "search_resumes", ...]   # allowlist
-
-def tools(settings) -> list:                     # 领域 Agent 专属工具
-def workflow_subagents(model, *, checkpointer)   # 同步 compiled 子图
-def task_handlers(model, checkpointer)           # 异步 graph handler（协议服务器用）
-def async_subagents(settings) -> list[AsyncSubAgent]
-def build_mcp_server()                           # 业务自己的 FastMCP（见 mcp-server-guide）
+SUBAGENTS = [
+    SubagentSpec(name="resume_parser", mode="workflow", background=True, ...),
+    SubagentSpec(name="resume_batch_parser", mode="workflow", background=True, ...),
+]
 ```
 
-`async_subagents()` 返回 deepagents 官方原生 dict（`src/.../business.py`）：
+全部 `background=True` 即异步-only；同步业务则全部使用 `background=False`。`WORKFLOW_SUBAGENTS`
+和 `ASYNC_ASSISTANTS` 都由这份声明派生。resume 因此不装配同步领域 Agent；它的
+`async_subagents()` 返回 deepagents 官方原生 dict：
 
 ```python
 from deepagents import AsyncSubAgent
@@ -47,7 +40,7 @@ spec = {
     "description": assistant["description"],
     "graph_id": assistant["graph_id"],  # == workflow id == 协议服务器 assistant_id
 }
-if url := settings.agent_protocol_url:  # 未配置 URL → 整体省略 async 能力
+if url := settings.business_protocol_url("resume"):  # 按业务优先级解析 carrier URL
     spec["url"] = url
 if key := settings.protocol_api_key:
     spec["headers"] = {"Authorization": f"Bearer {key}"}
@@ -73,18 +66,17 @@ def enabled_businesses(settings):  # ENABLED_SUBAGENTS="*" 或 "resume,talent"
 
 ```python
 businesses = enabled_businesses(settings)
-# 异步：deepagents 原生 AsyncSubAgent（中间件自动注入 start/check/update/cancel/list_async_task）
+# 异步：deepagents 原生 AsyncSubAgent
 async_specs = [spec for b in businesses for spec in b.async_subagents(settings)]
-# 同步：业务工具 + 领域 workflow 子图
-for business in businesses:
+# 同步业务才注册领域 Agent、工具和同步子图；异步业务不进入这个集合。
+for business in synchronous_businesses(businesses):
     selected_domain_tools.setdefault(business.NAME, []).extend(business.tools(settings))
     workflow_subagents_by_domain[business.NAME] = business.workflow_subagents(model, checkpointer=...)
 subagents = [
-    *create_domain_subagents(            # agent.md/skills/memory 文件挂载 + RunnableLambda 包装
+    *create_domain_subagents(            # 仅同步业务
         config_dir=..., tools_by_domain=selected_domain_tools,
         subagents_by_domain=workflow_subagents_by_domain,
-        enabled_domains=[b.NAME for b in businesses]),
-    *(additional_subagents or []),
+        enabled_domains=[b.NAME for b in synchronous_businesses(businesses)]),
     *async_specs,
 ]
 return create_deep_agent(model=model, subagents=subagents,
@@ -93,8 +85,10 @@ return create_deep_agent(model=model, subagents=subagents,
 
 装配期规则：
 
-- 子 Agent 名重复 → `ValueError`（sync/async 混在一起查重）；
-- `AGUI_AGENT_DOMAIN` 只是优先提示；不在启用业务里时回退第一个；显式 `domain=` 指定未启用业务 → `LookupError`；
+- 同一业务的声明混用 `background=True/False` → 装配期 `ValueError`；
+- 子 Agent 名重复 → `ValueError`（所有业务统一查重）；
+- `AGUI_AGENT_DOMAIN` 只对同步业务设置默认偏好；异步-only 业务不能作为同步 domain 指定；
+- 显式 `domain=` 指定未启用的同步业务 → `LookupError`；
 - 护栏：Supervisor 全局帽 + `start_async_task`(3/轮) + `task`(5/轮)（`agents/guardrails.py`）。
 
 ## 4. 领域 Agent 构建：`agents/runtime.py`
@@ -118,15 +112,15 @@ registry.update(business.task_handlers(model, resources.checkpointer))
 # registry: {"resume.pdf_parse": handler, "resume.batch_parse": handler}
 ```
 
-Supervisor 的 `start_async_task(graph_id=...)` → POST `/threads/{id}/runs`（`assistant_id=graph_id`）→ handler 执行同一批 graph。**同步与异步跑的是同一份业务代码**，只是宿主进程不同。
+Supervisor 的 `start_async_task(graph_id=...)` → POST `/threads/{id}/runs`（`assistant_id=graph_id`）→ handler 执行业务声明的异步图。异步业务不会再把同一能力同步注册到领域 Agent 中。
 
 ## 6. 验证清单（每个新业务照做）
 
 ```bash
 make check                              # 业务 surface 契约测试自动遍历 BUSINESSES
-curl -s localhost:8000/agents           # domain/skills/subagents/async_subagents 齐全
-# 同步委派：/agent 发一条明确委派消息，观察 TOOL_CALL_START: task
-# 异步：见 docs/protocol-server-guide.md 的手工 run 流程
+curl -s localhost:8000/agents           # agents 只列同步业务；async_subagents 列异步业务
+# 同步业务：/agent 发明确委派消息，观察 TOOL_CALL_START: task
+# 异步业务：见 docs/protocol-server-guide.md 的手工 run 流程
 ```
 
 相关文档：[协议服务器部署](./protocol-server-guide.md) · [业务 MCP 构建](./mcp-server-guide.md) · [新增业务总览](./add-business.md)

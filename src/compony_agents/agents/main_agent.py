@@ -18,7 +18,11 @@ from compony_agents.agents.runtime import create_domain_subagents
 from compony_agents.persistence import get_postgres_resources
 from compony_agents.settings import get_settings
 from compony_agents.subagents import spec as subagent_spec
-from compony_agents.subagents.registry import enabled_businesses, validate_business_services
+from compony_agents.subagents.registry import (
+    enabled_businesses,
+    synchronous_businesses,
+    validate_business_services,
+)
 
 MAIN_AGENT_PROMPT = """\
 You are the general-purpose main agent and supervisor for a multi-domain agent platform.
@@ -45,8 +49,15 @@ def create_main_graph(
     settings = get_settings()
     businesses = enabled_businesses(settings)
     validate_business_services(businesses, settings)
-    business_domains = [business.NAME for business in businesses]
+    sync_businesses = synchronous_businesses(businesses)
+    business_domains = [business.NAME for business in sync_businesses]
+    async_business_domains = {business.NAME for business in businesses} - set(business_domains)
     configured_domain = getattr(settings, "agui_agent_domain", "") or ""
+    if configured_domain in async_business_domains:
+        raise LookupError(
+            f"AGUI_AGENT_DOMAIN={configured_domain!r} selects an async-only business; "
+            "it can only select a synchronous business."
+        )
     if domain is not None:
         selected_domain = domain
     elif configured_domain and (configured_domain in business_domains or not business_domains):
@@ -59,8 +70,8 @@ def create_main_graph(
         # business's own DESCRIPTION instead of quietly favouring one of them.
         # AGUI_AGENT_DOMAIN is the lever that restores a preference.
         selected_domain = ""
-    if business_domains and selected_domain and selected_domain not in business_domains:
-        raise LookupError(f"Domain {selected_domain!r} is not an enabled business.")
+    if businesses and selected_domain and selected_domain not in business_domains:
+        raise LookupError(f"Domain {selected_domain!r} is not an enabled synchronous business.")
     system_prompt = MAIN_AGENT_PROMPT
     if selected_domain:
         load_agent(config_dir or settings.agent_config_dir, selected_domain)
@@ -106,7 +117,7 @@ def create_main_graph(
         for domain_name, domain_tool_list in (domain_tools or {}).items()
     }
     workflow_subagents_by_domain: dict[str, list[CompiledSubAgent]] = {}
-    for business in businesses:
+    for business in sync_businesses:
         selected_domain_tools.setdefault(business.NAME, []).extend(business.tools(settings))
         built = business.workflow_subagents(
             model,

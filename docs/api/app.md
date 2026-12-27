@@ -55,7 +55,7 @@ curl -N http://localhost:8000/agent \
 
 `GET /modules` → 每模块含 `id/version/description/agent_domain/mcp_tools/workflows/background_workflows`，例如 resume 模块的 `workflows` 为 `["resume.pdf_parse", "resume.batch_parse"]`。
 
-`GET /agents` → `{"agents":[{"domain","subagents","skills"}]}`；`subagents` 为 prompt-only 子 Agent 加模块 workflow 注册的 compiled 子 Agent（如 `resume_parser`、`resume_batch_parser`）。
+`GET /agents` → `{"agents":[{"domain","subagents","skills"}]}`；`agents` 只包含同步注册的业务领域 Agent，`subagents` 为 prompt-only 子 Agent 加同步 compiled 子 Agent。异步业务不出现在 `agents` 中，其任务见 `async_subagents`（例如异步注册的 `resume`）。
 
 ## 启动依赖
 

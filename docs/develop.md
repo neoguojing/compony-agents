@@ -21,12 +21,12 @@ Makefile 使用 uv 管理仓库根目录下的 `.venv`。`make install` 会同�
 | --- | --- |
 | `OPENAI_MODEL`、`OPENAI_BASE_URL`、`LITELLM_MASTER_KEY` | 模型路由名、LiteLLM endpoint 和应用访问 LiteLLM 的 key；本机 Python 默认连接 `localhost:4000`。 |
 | `OLLAMA_API_BASE`、`VLLM_API_BASE`、`*_API_KEY` | LiteLLM 的模型 provider 地址和可选云端凭据；容器访问宿主机服务默认使用 `host.docker.internal`。 |
-| `ENABLED_SUBAGENTS`、`AGUI_AGENT_DOMAIN` | 启用的业务 id（`subagents/<biz>`，逗号分隔，`*` 全启）和主 Agent 优先提示的领域。 |
+| `ENABLED_SUBAGENTS`、`AGUI_AGENT_DOMAIN` | 启用的业务 id（`subagents/<biz>`，逗号分隔，`*` 全启）；`AGUI_AGENT_DOMAIN` 只为同步业务设置主 Agent 优先提示，不启用业务，也不能选择异步-only 业务。 |
 | `AGUI_API_KEY`、`AGUI_ALLOWED_ORIGINS` | 可选 API Bearer token 和浏览器 CORS origin。 |
 | `AGENT_CONFIG_DIR` | 本机运行时的可选覆盖：业务目录（默认包内 `subagents/`）；MCP 连接声明在业务代码内，无配置文件。 |
 | `DATABASE_URL`、`RESUME_DATABASE_URL`、`POSTGRES_USER`、`POSTGRES_PASSWORD` | 分别连接 `agent_platform`（Agent checkpoint/store/后台队列）和 `resumes`（简历 MCP 业务数据）；用户名默认 `admin`，本地开发密码默认 `123456`。本机默认使用 `localhost:5432`；Compose 使用内部 `postgres` 服务地址。 |
 | `RESUME_MCP_URL`、`RESUME_FILE_DIR`、`RESUME_HOST_FILE_DIR` | MCP endpoint、本机简历允许读取的目录和 Compose 宿主机 PDF 目录；Compose 使用内部 MCP endpoint 和只读文件挂载。 |
-| `AGENT_MEMORY_DIR`、`PROTOCOL_*`、`AGENT_PROTOCOL_URL`、`PROTOCOL_SHARED_URL`、`<BIZ>_PROTOCOL_URL`、`<BIZ>_MCP_*` | 本机 memory 资源目录；Agent Protocol 实例可由 `PROTOCOL_BUSINESSES` 托管一个或多个业务，Supervisor 按 `<BIZ>_PROTOCOL_URL > PROTOCOL_SHARED_URL > AGENT_PROTOCOL_URL`解析协议地址；各业务 MCP 服务自己的 host/port/DSN。 |
+| `AGENT_MEMORY_DIR`、`PROTOCOL_*`、`AGENT_PROTOCOL_URL`、`PROTOCOL_SHARED_URL`、`<BIZ>_PROTOCOL_URL`、`<BIZ>_MCP_*` | 本机 memory 资源目录；Agent Protocol 实例由 `PROTOCOL_BUSINESSES` 选择一个或多个异步业务，Supervisor 按 `<BIZ>_PROTOCOL_URL > PROTOCOL_SHARED_URL > AGENT_PROTOCOL_URL`解析协议地址；各业务 MCP 服务自己的 host/port/DSN。 |
 | `SUBAGENT_TOOL_*`、`*_RUN_LIMIT`、`MCP_TOOL_RUN_LIMIT`、`AGENT_RECURSION_LIMIT` | 工具调用护栏（ToolCallLimitMiddleware）与 LangGraph 递归预算。 |
 | `APP_PORT`、`LITELLM_PORT` | Compose 映射到宿主机的 API/LiteLLM 端口，默认 `8000`/`4000`。 |
 
@@ -152,4 +152,4 @@ make run-resume-mcp
 make run-protocol-server
 ```
 
-业务 MCP（如 `resume-mcp`）需要自己的库变量（如 `RESUME_DATABASE_URL`）；`agent-server`（`PROTOCOL_BUSINESSES` 选择托管业务，可逗号分隔或 `*`）需要 `DATABASE_URL` 并依赖 LiteLLM/MCP endpoint。两个进程都不是本机 API 快速启动的必需项。
+业务 MCP（如 `resume-mcp`）需要自己的库变量（如 `RESUME_DATABASE_URL`）；`agent-server`（`PROTOCOL_BUSINESSES` 选择异步业务，可逗号分隔或 `*` 选择全部异步业务）需要 `DATABASE_URL` 并依赖 LiteLLM/MCP endpoint。两个进程都不是本机 API 快速启动的必需项。

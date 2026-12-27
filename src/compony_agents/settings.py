@@ -139,10 +139,8 @@ class Settings(BaseSettings):
     model_disable_thinking: bool = True
 
     # API authentication and domain selection
-    # Preferred domain for the supervisor's "start here" hint. Empty = no preference:
-    # with several businesses enabled, routing happens on each business's DESCRIPTION
-    # rather than favouring one. Set it to pin a domain (single-business deploys, or a
-    # front door that should default to one business).
+    # Preferred synchronous domain for the supervisor's "start here" hint. This does
+    # not enable businesses; async-only businesses cannot be selected here.
     agui_agent_domain: str = ""
     agui_api_key: str = ""
     agui_allowed_origins: str = "*"
@@ -161,7 +159,7 @@ class Settings(BaseSettings):
 
     # Agent Protocol server (deepagents AsyncSubAgent backend).
     # One instance can host one business (isolated deployment) or several
-    # (multi-tenant): PROTOCOL_BUSINESSES selects which graphs load.
+    # (multi-tenant): PROTOCOL_BUSINESSES selects async businesses hosted here.
     # protocol_businesses: comma-separated ids or "*"; supersedes the
     # deprecated single-value PROTOCOL_BUSINESS.
     protocol_businesses: str = ""

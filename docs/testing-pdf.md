@@ -6,7 +6,7 @@
 
 ```text
 curl → POST /agent (AG-UI SSE)
-     → Supervisor(app) → resume_parser / start_async_task → agent-server(协议服务器)
+     → Supervisor(app) → start_async_task → agent-server(协议服务器)
      → PDF Workflow(check → 提取/OCR → LLM 抽取 → 校验 → 保存)
      → LiteLLM(:4000 模型) → resume-mcp(独立业务 MCP 服务) → PostgreSQL(resumes)；run 状态 → agent_platform(protocol_threads/protocol_runs)
 ```
@@ -30,7 +30,7 @@ docker compose ps             # 等待所有服务 healthy
 ```bash
 curl -fsS http://localhost:8000/healthz
 curl -fsS http://localhost:8000/agents    | python3 -m json.tool
-curl -fsS http://localhost:8000/agents   | python3 -m json.tool   # resume + resume_parser/resume_batch_parser + async_subagents
+curl -fsS http://localhost:8000/agents   | python3 -m json.tool   # resume 的 async_subagents；不会有同步 resume domain
 ```
 
 配置了 `AGUI_API_KEY` 时,后续所有 `/agent` 请求都要加 `-H "Authorization: Bearer <AGUI_API_KEY>"`。
@@ -88,35 +88,11 @@ open("data/resumes/fake.pdf", "wb").write(b"not a pdf at all")
 
 中文扫描件 OCR 需把 `create_resume_parser_*` 的 `ocr_language` 配成 `chi_sim`(默认 `eng`);镜像里已安装 `tesseract-ocr-chi-sim` 语言包。
 
-## 4. 调用 API:同步解析(核心用例)
+## 4. Resume 的注册形态
 
-向 `POST /agent` 发送 AG-UI `RunAgentInput`,通过 SSE 流观察执行过程。用固定 `threadId` 保持会话:
-
-```bash
-curl -N -s http://localhost:8000/agent \
-  -H 'Accept: text/event-stream' -H 'Content-Type: application/json' \
-  --data '{
-    "threadId": "pdf-test-1",
-    "runId": "pdf-run-1",
-    "messages": [
-      {"id": "m1", "role": "user",
-       "content": "请解析这份简历:/var/lib/compony-agents/resumes/cv.pdf"}
-    ],
-    "tools": [], "context": []
-  }' | tee sse_sync.log
-```
-
-**预期观察点**(`tee` 到文件便于回看):
-
-- SSE 事件流中出现向 `resume_parser` 子 Agent 的委派 / `TOOL_CALL` 事件;
-- 子 Agent 返回的 JSON 内容含 `"status": "saved"`、非空 `document_id`、`"ocr_used": false`;
-- 最终助手回复汇总了解析出的候选人字段(姓名、邮箱、经历等,遵循 `ResumeCreate` schema)。
-
-快速判定:
-
-```bash
-grep -o '"status": *"[a-z_]*"' sse_sync.log | sort | uniq -c   # 期望出现 saved
-```
+`resume` 是异步业务：Supervisor 只注册 `resume-async-pdf-parse` 和
+`resume-async-batch-parse`，不会注册同步 `resume` 领域 Agent 或 `resume_parser`
+同步子 Agent。`AGUI_AGENT_DOMAIN` 不能把异步业务改成同步；执行入口见下一节。
 
 ## 5. 调用 API:异步后台任务(resume.pdf_parse / resume.batch_parse)
 
@@ -157,8 +133,7 @@ curl -N -s http://localhost:8000/agent \
 
 ### 6.1 落库验证
 
-- 对话验证:追问 `"搜索刚入库的候选人,关键词 zhangsan"` → Supervisor 走 `search_resumes` MCP 工具返回记录;
-- 直接查库:
+- `resume` 是异步-only，不向 Supervisor 暴露同步 MCP 搜索/CRUD 工具；落库使用直接查库验证:
 
   ```bash
   docker compose exec -T postgres psql -U resume -d resumes \
@@ -166,7 +141,7 @@ curl -N -s http://localhost:8000/agent \
         from resumes order by created_at desc limit 5;"
   ```
 
-### 6.2 失败/边界用例(逐个替换第 4 节消息中的路径)
+### 6.2 失败/边界用例(逐个替换第 5 节消息中的路径)
 
 | 用例 | 请求路径 | 预期行为 |
 | --- | --- | --- |
@@ -175,7 +150,7 @@ curl -N -s http://localhost:8000/agent \
 | 不存在的文件 | `.../absent.pdf` | 报错 `PDF file does not exist` |
 | 坏 PDF | `.../fake.pdf`(无 `%PDF-` 魔数) | 报错 `File is not a valid PDF` |
 | 无效字段文本 | 解析一份与简历无关的乱码 PDF | `status=needs_review`;LLM 最多调用 3 次(初次 + 2 次定向重试),`resumes` 表无新记录 |
-| 扫描 PDF | `.../scan.pdf` | 同步/异步均自动 OCR,结果 `"ocr_used": true` |
+| 扫描 PDF | `.../scan.pdf` | 异步解析自动 OCR,结果 `"ocr_used": true` |
 | run 失败排查 | 协议 run 到达 `error` | `protocol_runs.error` 带 `type(error): message`;`docker compose logs agent-server` 看 traceback |
 
 agent-server 侧异常查看:`docker compose logs -f agent-server`(graph 异常写入 `protocol_runs.error`)。
@@ -197,15 +172,15 @@ uv run --extra dev pytest tests/test_pdf_parser.py tests/test_pdf_parser_real.py
 # .env 另设 RESUME_FILE_DIR=<本机绝对路径>/data/resumes、RESUME_MCP_URL 指向可访问的 MCP
 make run          # 终端 1:API :8000
 make run-protocol-server   # 终端 2:后台任务协议服务器(PROTOCOL_BUSINESSES=resume,测第 5 节需要)
-make run-resume-mcp      # 终端 3:resume 业务 MCP 服务(第 4/5 节入库/检索需要)
+make run-resume-mcp      # 终端 3:resume 业务 MCP 服务(后台解析入库需要)
 ```
 
 随后用第 4/5 节同样的 curl 打 `http://localhost:8000/agent`,文件路径改用 `RESUME_FILE_DIR` 的本机路径。
 
 ## 8. 验收清单
 
-- [ ] `/healthz`、`/agents`、`agent-server:/ok`、resume-mcp 端口存活正常,resume 业务与两个 workflow/async assistant 已注册
-- [ ] 文字 PDF 同步解析:`status=saved`,`ocr_used=false`,数据库可查到简历
+- [ ] `/healthz`、`/agents`、`agent-server:/ok`、resume-mcp 端口存活正常；resume 的两个异步任务已注册且没有同步 domain
+- [ ] 文字 PDF 异步解析:`status=saved`,`ocr_used=false`,数据库可查到简历
 - [ ] 扫描 PDF:自动 OCR,`ocr_used=true`,落库
 - [ ] 异步任务:`start_async_task` 立即返回;run 状态 pending → running → success;`check_async_task` 可查结果;`protocol_runs` 表同步
 - [ ] 批量解析:逐项结果,单项失败不阻断

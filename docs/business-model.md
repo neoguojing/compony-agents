@@ -8,9 +8,9 @@
 
 | # | 公理 | 含义 | 代码落点 |
 |---|------|------|----------|
-| A1 | **业务的承载与执行单位是 subagent** | 业务对外的全部能力都是 subagent：同步 subagent（在业务领域 Agent 内被委派）与异步 subagent（同一能力交给外部 carrier 后台执行）。平台不认识"业务函数"、"业务接口"这类东西。 | `businesses/<biz>/business.py:SUBAGENTS` |
+| A1 | **业务的承载与执行单位是 subagent** | 一个业务整体选择同步或异步注册，不把同一业务能力同时暴露为两种入口。同步 subagent 通过领域 Agent 委派；异步 subagent 由 carrier 后台执行。平台不认识"业务函数"、"业务接口"这类东西。 | `subagents/<biz>/business.py:SUBAGENTS` |
 | A2 | **subagent 支持 dynamic 多并发** | 一个 subagent 可以是 map-reduce 形态：一份输入列表 → N 个并发执行 → 逐项结果，并发度与上限由声明控制。 | `agents/dynamic.py:create_send_fanout_subagent` |
-| A3 | **业务的执行依据是它自己的 tool / MCP 声明** | 业务自带本地工具与 MCP 服务声明（allowlist + 连接），工具只注入本领域 Agent，不泄漏给 Supervisor 或其他业务。 | `business.py:tools()/mcp_connection()/MCP_TOOLS` |
+| A3 | **业务的执行依据是它自己的 tool / MCP 声明** | 业务自带本地工具与 MCP 服务声明（allowlist + 连接）；同步业务的工具只注入本领域 Agent，异步业务由 handler 执行图访问其依赖，不泄漏给 Supervisor 或其他业务。 | `business.py:tools()/mcp_connection()/MCP_TOOLS` |
 | A4 | **workflow 不是业务属性，只是 subagent 的一种执行方式** | 复杂业务需要 DAG 才能完成一次工作时，那个 subagent 用 `mode="workflow"`；简单业务用 `mode="agent"`；批量并发用 `mode="dynamic"`。业务只声明 subagent，不声明"工作流"。 | `subagents/spec.py:ExecutionMode` |
 | A5 | **业务自带记忆与 skills** | `agent.md`（领域 instructions）、`subagents/*/agent.md`（prompt-only 子 Agent）、`skills/*/SKILL.md`、`<memory>/<biz>/AGENTS.md` 全部随业务目录走，文件系统即配置。 | `agents/registry.py:discover_agents` |
 
@@ -76,8 +76,8 @@ graph TD
 
 ### 3.2 background + backend：谁来跑异步任务
 
-`background=True` 只表达"这个 subagent 需要脱离请求周期、可持久化地执行"，
-**不表达由谁承载**。承载由 `subagents/backends.py` 的 backend 解析：
+`background` 同时标记业务注册形态：一个业务的所有声明必须一致。`False` 表示注册为同步领域 Agent；`True` 表示只注册为异步 AsyncSubAgent，不再创建该业务的同步领域 Agent。混用会在装配校验时报错。异步模式下，
+`subagents/backends.py` 的 backend 负责选择承载者：
 
 ```python
 class AsyncBackend(Protocol):
@@ -98,8 +98,8 @@ class AsyncBackend(Protocol):
 `graph_id` 强制 `<biz>.<workflow>`，由 `spec.validate_specs` 在装配期校验，同时校验
 声明与实现一致：
 
-- `workflow_subagents()` 产出的名字必须等于声明的 `workflow`/`dynamic` 集合；
-- `task_handlers()` 产出的 handler 必须等于声明的 `background` graph_id 集合。
+- 同步业务的 `workflow_subagents()` 产出的名字必须等于声明的同步 `workflow`/`dynamic` 集合；
+- 异步业务的 `task_handlers()` 产出的 handler 必须等于声明的异步 graph_id 集合。
 
 违反即装配期报错，而不是运行期 `Unknown assistant`。多业务共用一个 protocol server
 实例时，`assistant_id` 冲突在合并 registry 时报错。
@@ -113,16 +113,15 @@ ENABLED_SUBAGENTS ──▶ registry.enabled_businesses(settings)
                           │
                           ├─ validate_business_services   每业务的 MCP/DB endpoint 就绪
                           ├─ spec.validate_specs          声明自洽 + 命名空间
-                          ├─ business.tools()             → tools_by_domain[biz]
-                          ├─ business.workflow_subagents()→ subagents_by_domain[biz]
-                          └─ build_async_subagents()      → AsyncSubAgent[]（含各自 backend/url）
+                          ├─ 同步业务 → tools() + workflow_subagents()
+                          │             → domain SubAgent + 嵌套 sync subagents
+                          └─ 异步业务 → build_async_subagents()
+                                        → AsyncSubAgent[]（含各自 backend/url）
                                     ▼
                        create_domain_subagents() → Supervisor(deepagents)
 ```
 
-Supervisor 只看到两类子 Agent：每业务一个领域 Agent（同步入口）+ 声明为 background 的
-异步 subagent。`subagent 名`全局唯一（跨业务重复即报错），因此加业务不会改变既有业务
-的委派语义。
+Supervisor 按业务模式只看到一种注册入口：同步业务的领域 Agent（含同步子图），或异步业务的 AsyncSubAgent。业务内所有 subagent 名仍参与全局查重，因此加业务不会改变既有业务的委派语义。
 
 ### 4.2 服务编排（跨进程）
 
@@ -135,8 +134,8 @@ Supervisor 只看到两类子 Agent：每业务一个领域 Agent（同步入口
 | 异步 carrier | `<BIZ>_PROTOCOL_URL`（或 `PROTOCOL_SHARED_URL`） | 承载该业务 background subagent 的运行；一实例可隔离单业务或多租户 |
 
 平台侧不再存在任何单业务专属默认值：`PROTOCOL_BUSINESS`（单业务，已废弃，由
-`PROTOCOL_BUSINESSES` 取代）、`AGUI_AGENT_DOMAIN=resume`（单业务假设，改为可空——
-多业务时 Supervisor 按各业务 DESCRIPTION 自行路由，而不是默认偏向某个业务）、
+`PROTOCOL_BUSINESSES` 取代）、`AGUI_AGENT_DOMAIN`（可空，仅为同步业务设置优先偏好，
+不启用业务，也不能选择异步-only 业务）、
 `resume_mcp_url` 这类字段（已迁入业务命名空间）。
 
 ### 4.3 新增一个业务（目标：只碰业务目录 + 一处注册）

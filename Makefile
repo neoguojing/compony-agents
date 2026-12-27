@@ -18,7 +18,7 @@ help:
 		"docker-build-litellm Build the LiteLLM image" \
 		"run               Start the local API server" \
 		"run-resume-mcp    Start the resume business MCP server (standalone)" \
-		"run-protocol-server Start one business Agent Protocol server (PROTOCOL_BUSINESS)" \
+		"run-protocol-server Start an async business Agent Protocol server (PROTOCOL_BUSINESSES)" \
 		"up / down         Start / stop Docker Compose services" \
 		"logs              Follow Docker Compose logs" \
 		"clean             Remove build and test artifacts" \

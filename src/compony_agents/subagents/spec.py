@@ -1,13 +1,12 @@
 """Business subagent declarations — what a business offers, and how it runs.
 
-A business is carried entirely by **subagents** (docs/business-model.md A1): the sync
-subagents nested inside its domain agent, and, for long-running work, the same
-subagents re-exposed as async assistants on a carrier. ``SubagentSpec`` is that single
-declaration, so a business no longer maintains "workflows" and "assistants" as two
-unrelated lists that drift apart.
+A business is carried entirely by **subagents** (docs/business-model.md A1). A business
+registers its declarations either synchronously under a domain agent or asynchronously
+on a carrier; it never exposes both forms. ``SubagentSpec`` is the single declaration,
+so a business no longer maintains "workflows" and "assistants" as unrelated lists.
 
-``mode`` is how a subagent executes — it is *not* a property of the business, and every
-mode below is a deepagents capability rather than a platform invention:
+``mode`` describes how one subagent executes within its business registration mode;
+every mode below is a deepagents capability rather than a platform invention:
 
 ``agent``
     A declarative deepagents ``SubAgent`` (name/description/system_prompt/tools/skills).
@@ -21,10 +20,13 @@ mode below is a deepagents capability rather than a platform invention:
     interpreter code (``task({description, subagentType, responseSchema})``) with loops,
     branches and parallel batches, instead of one model-chosen ``task`` call at a time.
     Requires the interpreter middleware (``langchain-quickjs``), which the platform wires
-    for a business that declares any dynamic subagent — see ``needs_interpreter``.
+    for a synchronous business that declares any dynamic subagent — see
+    ``needs_interpreter``.
 
-``background`` says the subagent needs execution outside the request cycle. It does
-**not** say who runs it: ``backend`` picks a carrier
+``background`` selects the business registration mode: all subagents in a business
+are either synchronous (``background=False``) or asynchronous
+(``background=True``). A business cannot register both forms. For asynchronous
+subagents, ``backend`` picks a carrier
 (:mod:`compony_agents.subagents.backends`), and the self-hosted Agent Protocol server is
 only the default implementation. ``graph_id`` is always business-namespaced
 (``<biz>.<graph>``), which is what lets many businesses share one carrier and one
@@ -58,13 +60,14 @@ ASYNC_PASSTHROUGH: tuple[str, ...] = (
 
 @dataclass(frozen=True)
 class SubagentSpec:
-    """One capability a business exposes to the supervisor.
+    """One capability a business exposes to the supervisor in its selected mode.
 
-    ``name`` is the subagent name delegated to inside the business's domain agent and
-    must be unique within the business. ``graph_id`` (default ``<biz>.<name>``) is the
-    workflow / assistant id on the async side; ``async_name`` (default
-    ``<biz>-async-<name>``) is what the supervisor sees for the background variant.
-    ``async_*`` fields map onto the native ``AsyncSubAgent`` spec.
+    ``name`` is the subagent name delegated to inside the business's domain agent in
+    sync mode and must be unique within the business. ``graph_id`` (default
+    ``<biz>.<name>``) is the workflow / assistant id; ``async_name`` (default
+    ``<biz>-async-<name>``) is what the supervisor sees in async mode.
+    ``background`` is business-wide: false registers synchronously; true registers
+    the business as async-only. ``async_*`` fields map onto native ``AsyncSubAgent``.
     """
 
     name: str
@@ -104,7 +107,7 @@ def async_name_for(business_id: str, spec: SubagentSpec) -> str:
 
 
 def needs_interpreter(specs: list[SubagentSpec]) -> bool:
-    """Whether the domain agent must enable deepagents dynamic subagents."""
+    """Whether a synchronous domain agent must enable dynamic subagents."""
     return any(spec.mode == "dynamic" for spec in specs)
 
 
@@ -116,6 +119,13 @@ def validate_specs(business_id: str, specs: list[SubagentSpec]) -> None:
     failure that surfaces far away from its cause (``Unknown assistant``, or a silent
     delegation to the wrong business).
     """
+    background_modes = {item.background for item in specs}
+    if len(background_modes) > 1:
+        raise ValueError(
+            f"Business {business_id!r} mixes synchronous and asynchronous subagents; "
+            "all subagents in a business must use the same registration mode."
+        )
+
     seen_names: set[str] = set()
     seen_graph_ids: set[str] = set()
     seen_async_names: set[str] = set()
@@ -153,8 +163,12 @@ def validate_specs(business_id: str, specs: list[SubagentSpec]) -> None:
 
 
 def workflow_map(business_id: str, specs: list[SubagentSpec]) -> dict[str, str]:
-    """``graph_id -> subagent name`` for the compiled (workflow/dynamic) subagents."""
-    return {graph_id_for(business_id, s): s.name for s in specs if s.mode in _GRAPH_MODES}
+    """``graph_id -> subagent name`` for synchronous compiled subagents."""
+    return {
+        graph_id_for(business_id, item): item.name
+        for item in specs
+        if item.mode in _GRAPH_MODES and not item.background
+    }
 
 
 def async_assistants(business_id: str, specs: list[SubagentSpec]) -> list[dict[str, Any]]:
@@ -181,8 +195,8 @@ def async_assistants(business_id: str, specs: list[SubagentSpec]) -> list[dict[s
 
 
 def graph_subagent_names(business_id: str, specs: list[SubagentSpec]) -> set[str]:
-    """Names the business must produce from ``workflow_subagents()``."""
-    return {s.name for s in specs if s.mode in _GRAPH_MODES}
+    """Names the business must produce as synchronous compiled subagents."""
+    return {item.name for item in specs if item.mode in _GRAPH_MODES and not item.background}
 
 
 def background_graph_ids(business_id: str, specs: list[SubagentSpec]) -> set[str]:
@@ -209,6 +223,28 @@ def describe(business_id: str, specs: list[SubagentSpec]) -> list[dict[str, Any]
 def specs_of(module: object) -> list[SubagentSpec]:
     """A business module's declared subagents (empty when it predates the spec layer)."""
     return list(getattr(module, "SUBAGENTS", ()) or ())
+
+
+def is_async_business(module: object) -> bool:
+    """Whether a business registers its declared capabilities asynchronously."""
+    business_id = getattr(module, "NAME", "")
+    specs = specs_of(module)
+    modes = {item.background for item in specs}
+    if len(modes) > 1:
+        raise ValueError(
+            f"Business {business_id!r} mixes synchronous and asynchronous subagents; "
+            "all subagents in a business must use the same registration mode."
+        )
+    if not specs:
+        has_sync = bool(getattr(module, "WORKFLOW_SUBAGENTS", {}) or {})
+        has_async = bool(getattr(module, "ASYNC_ASSISTANTS", []) or [])
+        if has_sync and has_async:
+            raise ValueError(
+                f"Business {business_id!r} declares both synchronous and asynchronous "
+                "subagents; select one registration mode."
+            )
+        return has_async
+    return modes == {True}
 
 
 def _diff(

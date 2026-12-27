@@ -46,7 +46,7 @@ services:
       timeout: 5s
       retries: 3
 
-  # One Agent Protocol server instance per business (PROTOCOL_BUSINESSES).
+  # One Agent Protocol server instance per async business (PROTOCOL_BUSINESSES).
   # Future businesses add their own service block pointing at the same image.
   agent-server:
     image: compony-agents:local

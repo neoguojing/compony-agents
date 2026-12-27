@@ -262,3 +262,19 @@ def test_handler_registry_requires_declared_backgrounds_to_be_hosted() -> None:
 
     with pytest.raises(RuntimeError, match="declared but not provided: talent.scan"):
         build_handler_registry([module], lambda item: item.task_handlers(None, None))
+
+
+def test_handler_registry_rejects_synchronous_businesses() -> None:
+    from types import SimpleNamespace
+
+    from compony_agents.protocol_server.server import build_handler_registry
+    from compony_agents.subagents.spec import SubagentSpec
+
+    module = SimpleNamespace(
+        NAME="talent",
+        SUBAGENTS=[SubagentSpec(name="scan", description="Scans.", mode="workflow")],
+        task_handlers=lambda model, checkpointer: {},
+    )
+
+    with pytest.raises(RuntimeError, match="cannot host synchronous business"):
+        build_handler_registry([module], lambda item: item.task_handlers(None, None))

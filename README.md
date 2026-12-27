@@ -1,18 +1,18 @@
 # compony-agents
 
-基于 LangGraph 和 DeepAgents 的多业务 Agent 平台。Main Agent（Supervisor）负责理解请求并调度已注册的业务 subagent；当前真实业务为 `resume`，支持简历解析、入库和检索。
+基于 LangGraph 和 DeepAgents 的多业务 Agent 平台。Main Agent（Supervisor）负责理解请求并调度已注册的业务 subagent；当前真实业务 `resume` 采用异步注册，提供简历解析与批量解析后台任务。
 
 ```text
 AG-UI Client → FastAPI(app) → Supervisor (deepagents create_deep_agent)
-   ├── 同步: resume 业务 Agent（prompt/skills/memory + 内部 LangGraph workflow）
+   ├── 异步: resume AsyncSubAgent → agent-server（Agent Protocol）
    │        └─ PDF workflow → resume MCP（网关）→ DB: resumes
-   ├── 异步: AsyncSubAgent → agent-server（Agent Protocol, 每业务一实例）
    └── checkpoint / memory → DB: agent_platform
 
 MCP:  每业务一个独立 FastMCP 服务，LiteLLM 按业务配 mcp_servers 上游
 模型: 一律经 LiteLLM(/v1)，默认别名 qwen-27b → 宿主机 Ollama
 ```
 
+每个业务选择同步领域 Agent 或异步 AsyncSubAgent 注册，不会同时暴露两种委派入口。
 两个逻辑数据库由同一 PostgreSQL 实例承载：Agent 平台数据使用 `agent_platform`（checkpoint/Store/protocol threads+runs），resume 业务独占简历库 `resumes`（仅 MCP 网关内的 resume server 读写）。
 
 ## 快速启动

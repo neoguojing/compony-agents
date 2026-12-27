@@ -13,9 +13,8 @@ Implements exactly the endpoints the LangGraph SDK drives from
 Business dispatch: each run carries ``assistant_id`` (namespaced
 ``<biz>.<workflow>``); the registry maps it to a graph handler
 ``async (payload, thread_id) -> result``. One instance serves the businesses
-selected by ``PROTOCOL_BUSINESSES`` (ids or ``*``) — isolated per business or
-multi-tenant — and its handlers are the same graphs the sync domain subagents
-run in-process.
+selected by ``PROTOCOL_BUSINESSES`` (async business ids or ``*``) — isolated per
+business or multi-tenant — and its handlers serve async-only registrations.
 """
 
 import asyncio
@@ -191,6 +190,15 @@ def build_handler_registry(
     """
     registry: dict[str, RunHandler] = {}
     for business in businesses:
+        declared = subagent_spec.specs_of(business)
+        if declared:
+            subagent_spec.validate_specs(business.NAME, declared)
+            if not subagent_spec.is_async_business(business):
+                raise RuntimeError(
+                    f"Agent Protocol server cannot host synchronous business {business.NAME!r}."
+                )
+        else:
+            subagent_spec.is_async_business(business)
         handlers = dict(handlers_for(business))
         subagent_spec.validate_task_handlers(business, handlers)
         for graph_id, handler in handlers.items():
@@ -204,7 +212,7 @@ def build_handler_registry(
 
 
 def build_production_app() -> FastAPI:
-    """Protocol server instance hosting PROTOCOL_BUSINESSES (one or many)."""
+    """Protocol server instance hosting one or more async businesses."""
     from langchain_openai import ChatOpenAI
 
     from compony_agents.persistence import get_postgres_resources

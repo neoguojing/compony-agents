@@ -68,11 +68,7 @@ def test_agents_endpoint_reports_enabled_business_and_subagents(
     )
 
     payload = api.list_agents()
-    [resume] = payload["agents"]
-
-    assert resume["domain"] == "resume"
-    assert resume["subagents"] == ["resume_parser", "resume_batch_parser"]
-    assert "recruiter-memory" in resume["skills"]
+    assert payload["agents"] == []
     assert payload["async_subagents"]["resume"] == [
         "resume-async-pdf-parse",
         "resume-async-batch-parse",

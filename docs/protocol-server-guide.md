@@ -8,9 +8,15 @@
 
 ```python
 # subagents/talent/business.py
-WORKFLOW_SUBAGENTS = {"talent.screen": "talent_screener"}  # 同步形态（可选保留）
-ASYNC_ASSISTANTS = [
-    {"name": "talent-async-screen", "graph_id": "talent.screen", "description": "..."}
+SUBAGENTS = [
+    SubagentSpec(
+        name="talent_screener",
+        mode="workflow",
+        background=True,  # 异步-only；同一业务不能另注册同步入口
+        graph_id="talent.screen",
+        async_name="talent-async-screen",
+        description="Screen one talent profile.",
+    )
 ]
 
 
@@ -30,7 +36,7 @@ DATABASE_URL=postgresql://admin:123456@localhost:5432/agent_platform \
 python -m compony_agents.protocol_server        # make run-protocol-server
 ```
 
-启动时自动：连接 PostgreSQL → 建 `protocol_threads`/`protocol_runs` 表 → 加载 `BUSINESSES[talent].task_handlers()` → 监听 `PROTOCOL_SERVER_PORT`（默认 2024）。`PROTOCOL_BUSINESSES` 未注册或包含未知业务会启动即报错；使用逗号分隔可让一个实例托管多个业务，`*` 可托管全部已注册业务。
+启动时自动：连接 PostgreSQL → 建 `protocol_threads`/`protocol_runs` 表 → 加载异步业务的 `task_handlers()` → 监听 `PROTOCOL_SERVER_PORT`（默认 2024）。`PROTOCOL_BUSINESSES` 未注册、包含未知业务或显式选择同步业务会启动即报错；使用逗号分隔可让一个实例托管多个异步业务，`*` 选择全部异步业务。
 
 ## 2. Compose 服务块（复制 agent-server 改两处）
 
@@ -46,7 +52,7 @@ python -m compony_agents.protocol_server        # make run-protocol-server
       OPENAI_BASE_URL: ${LITELLM_BASE_URL:-http://litellm:4000/v1}
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:-local-dev-master-key-change-this}
       DATABASE_URL: postgresql://${POSTGRES_USER:-admin}:${POSTGRES_PASSWORD:-123456}@postgres:5432/agent_platform
-      PROTOCOL_BUSINESSES: talent             # ② 业务 id，可逗号分隔或 *
+      PROTOCOL_BUSINESSES: talent             # ② 异步业务 id，可逗号分隔或 *
       PROTOCOL_SERVER_HOST: 0.0.0.0
       PROTOCOL_SERVER_PORT: "2024"            # 容器内固定 2024，宿主机映射换端口
       # 业务自有资源（如 TALENT_MCP_URL / TALENT_FILE_DIR）按需添加

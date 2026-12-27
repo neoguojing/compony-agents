@@ -235,7 +235,7 @@ def test_create_main_graph_merges_async_subagent_specs(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     settings = SimpleNamespace(
-        agui_agent_domain="billing",
+        agui_agent_domain="",
         agent_config_dir=tmp_path,
         litellm_master_key="test-key",
         openai_base_url="http://localhost/v1",
@@ -248,18 +248,39 @@ def test_create_main_graph_merges_async_subagent_specs(
         "graph_id": "billing.heavy",
         "url": "http://agent-server:2024",
     }
-    domain_subagent = {"name": "billing", "description": "Billing specialist"}
     captured = _patch_supervisor(monkeypatch, settings)
-    monkeypatch.setattr(main_agent, "create_domain_subagents", lambda **_: [domain_subagent])
+    monkeypatch.setattr(
+        main_agent,
+        "create_domain_subagents",
+        lambda **kwargs: captured.update(kwargs) or [],
+    )
+    from compony_agents.subagents.spec import SubagentSpec
+
     monkeypatch.setattr(
         main_agent,
         "enabled_businesses",
-        lambda _settings: [_fake_business("billing", async_specs=[async_spec])],
+        lambda _settings: [
+            _fake_business(
+                "billing",
+                async_specs=[async_spec],
+                subagents=[
+                    SubagentSpec(
+                        name="worker",
+                        description="Background billing job",
+                        mode="workflow",
+                        background=True,
+                        graph_id="billing.heavy",
+                    )
+                ],
+            )
+        ],
     )
 
     main_agent.create_main_graph()
 
-    assert captured["subagents"] == [domain_subagent, async_spec]
+    assert captured["subagents"] == [async_spec]
+    assert captured["enabled_domains"] == []
+    assert captured["tools_by_domain"] == {}
     assert "start_async_task" in captured["system_prompt"]
 
 
@@ -319,8 +340,46 @@ def test_create_main_graph_rejects_disabled_domain(
         main_agent, "enabled_businesses", lambda _settings: [_fake_business("resume")]
     )
 
-    with pytest.raises(LookupError, match="not an enabled business"):
+    with pytest.raises(LookupError, match="not an enabled synchronous business"):
         main_agent.create_main_graph(domain="ghost")
+
+
+def test_create_main_graph_rejects_async_business_as_domain_preference(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from compony_agents.subagents.spec import SubagentSpec
+
+    settings = SimpleNamespace(
+        agui_agent_domain="resume",
+        agent_config_dir=tmp_path,
+        litellm_master_key="test-key",
+        openai_base_url="http://localhost/v1",
+        openai_model="test-model",
+        database_url="",
+    )
+    _patch_supervisor(monkeypatch, settings)
+    monkeypatch.setattr(
+        main_agent,
+        "enabled_businesses",
+        lambda _settings: [
+            _fake_business(
+                "resume",
+                subagents=[
+                    SubagentSpec(
+                        name="parse",
+                        description="Parse a resume.",
+                        mode="workflow",
+                        background=True,
+                        graph_id="resume.parse",
+                    )
+                ],
+            )
+        ],
+    )
+
+    with pytest.raises(LookupError, match="async-only business"):
+        main_agent.create_main_graph()
 
 
 def test_create_main_graph_enforces_unique_subagent_names(

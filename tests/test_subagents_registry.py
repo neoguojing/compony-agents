@@ -43,17 +43,13 @@ def test_enabled_businesses_rejects_unknown_ids() -> None:
         enabled_businesses(SimpleNamespace(enabled_subagents="ghost"))
 
 
-def test_resume_workflow_and_async_declarations_are_consistent() -> None:
+def test_resume_registers_async_only() -> None:
     workflow_ids = set(business.WORKFLOW_SUBAGENTS)
     assistant_ids = {spec["graph_id"] for spec in business.ASYNC_ASSISTANTS}
 
-    # Async assistants must be the same graphs the sync domain agent hosts.
-    assert assistant_ids == workflow_ids
-    # Subagent names declared by the factory exist for the supervisor UI wiring.
-    assert set(business.WORKFLOW_SUBAGENTS.values()) == {
-        "resume_parser",
-        "resume_batch_parser",
-    }
+    assert workflow_ids == set()
+    assert assistant_ids == {"resume.pdf_parse", "resume.batch_parse"}
+    assert [module.NAME for module in registry.synchronous_businesses([business])] == []
     assert business.MCP_SERVER == "resume"
 
 
@@ -64,7 +60,7 @@ def test_resume_async_specs_point_at_protocol_server(monkeypatch: pytest.MonkeyP
     specs = business.async_subagents(settings)
 
     assert {spec["url"] for spec in specs} == {"http://agent-server:2024"}
-    assert {spec["graph_id"] for spec in specs} == set(business.WORKFLOW_SUBAGENTS)
+    assert {spec["graph_id"] for spec in specs} == {"resume.pdf_parse", "resume.batch_parse"}
 
     secure = Settings(
         _env_file=None,
@@ -118,6 +114,31 @@ def test_protocol_businesses_supports_multi_tenant_selection() -> None:
 
     with pytest.raises(RuntimeError, match="Unknown business"):
         protocol_businesses(SimpleNamespace(protocol_businesses="ghost", protocol_business=""))
+
+
+def test_protocol_businesses_excludes_sync_businesses(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from compony_agents.subagents.registry import protocol_businesses
+    from compony_agents.subagents.spec import SubagentSpec
+
+    sync = SimpleNamespace(
+        NAME="sync",
+        SUBAGENTS=[SubagentSpec(name="inline", description="Sync.", mode="agent")],
+    )
+    async_business = SimpleNamespace(
+        NAME="async",
+        SUBAGENTS=[
+            SubagentSpec(name="job", description="Async.", mode="workflow", background=True)
+        ],
+    )
+    monkeypatch.setattr(registry, "BUSINESSES", {"async": async_business, "sync": sync})
+
+    selected = protocol_businesses(SimpleNamespace(protocol_businesses="*", protocol_business=""))
+    assert selected == [async_business]
+
+    with pytest.raises(RuntimeError, match="only async businesses"):
+        protocol_businesses(SimpleNamespace(protocol_businesses="sync", protocol_business=""))
 
 
 def test_registry_module_is_the_single_integration_point() -> None:

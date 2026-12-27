@@ -45,12 +45,17 @@ def enabled_businesses(settings: Any) -> list[ModuleType]:
     )
 
 
+def synchronous_businesses(businesses: list[ModuleType]) -> list[ModuleType]:
+    """Businesses whose subagents are registered under synchronous domain agents."""
+    return [module for module in businesses if not spec.is_async_business(module)]
+
+
 def protocol_businesses(settings: Any) -> list[ModuleType]:
     """Businesses hosted by one Agent Protocol server instance.
 
     PROTOCOL_BUSINESSES (ids or '*') supersedes the deprecated single-value
-    PROTOCOL_BUSINESS, so one instance can run isolated (one business) or
-    multi-tenant (several/all). Graph ids are business-namespaced
+    PROTOCOL_BUSINESS. A wildcard selects all async businesses; explicitly
+    selecting a synchronous business is a configuration error. Graph ids are business-namespaced
     (``<biz>.<workflow>``), so merged handler registries cannot collide.
     """
     raw = getattr(settings, "protocol_businesses", "")
@@ -61,7 +66,19 @@ def protocol_businesses(settings: Any) -> list[ModuleType]:
             "so this instance can host more than one business.",
             raw,
         )
-    return _businesses_for_ids(raw, error=RuntimeError)
+    selected = _businesses_for_ids(raw, error=RuntimeError)
+    if "*" in {name.strip() for name in raw.split(",")}:
+        async_businesses = [module for module in selected if spec.is_async_business(module)]
+        if not async_businesses:
+            raise RuntimeError("PROTOCOL_BUSINESSES='*' selected no async businesses to host.")
+        return async_businesses
+    synchronous = [module.NAME for module in selected if not spec.is_async_business(module)]
+    if synchronous:
+        raise RuntimeError(
+            "Agent Protocol server can host only async businesses; "
+            f"{', '.join(synchronous)} is registered synchronously."
+        )
+    return selected
 
 
 def validate_business_contract(module: ModuleType) -> None:
@@ -69,7 +86,8 @@ def validate_business_contract(module: ModuleType) -> None:
     specs = spec.specs_of(module)
     if not specs:
         # A business may predate SUBAGENTS and still hand-write WORKFLOW_SUBAGENTS /
-        # ASYNC_ASSISTANTS; new businesses must declare SUBAGENTS (docs/business-model.md).
+        # ASYNC_ASSISTANTS; even legacy declarations must select one registration mode.
+        spec.is_async_business(module)
         return
     spec.validate_specs(module.NAME, specs)
 

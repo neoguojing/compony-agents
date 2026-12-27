@@ -24,7 +24,10 @@ def test_default_carrier_builds_a_native_async_subagent_spec(
         SimpleNamespace(agent_protocol_url="http://agent-server:2024", protocol_api_key="k"),
     )
 
-    assert {entry["graph_id"] for entry in specs} == set(resume_business.WORKFLOW_SUBAGENTS)
+    assert {entry["graph_id"] for entry in specs} == {
+        "resume.pdf_parse",
+        "resume.batch_parse",
+    }
     assert specs[0]["url"] == "http://agent-server:2024"
     assert specs[0]["headers"] == {"Authorization": "Bearer k"}
     # Nothing platform-invented leaks into the spec the supervisor hands deepagents.

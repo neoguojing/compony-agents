@@ -28,9 +28,8 @@ DESCRIPTION = "Resume intake, parsing, search, and candidate management."
 MEMORY_ENABLED = True
 
 # THE business declaration (docs/business-model.md A1/A4): one entry per capability,
-# each stating how it executes. WORKFLOW_SUBAGENTS / ASYNC_ASSISTANTS below are derived
-# views, never hand-edited — the two-hand-written-tables failure mode is what a second
-# business would have hit.
+# each stating how it executes. This business registers only async capabilities;
+# WORKFLOW_SUBAGENTS / ASYNC_ASSISTANTS below are derived views, never hand-edited.
 SUBAGENTS: list[SubagentSpec] = [
     SubagentSpec(
         name="resume_parser",
@@ -97,6 +96,8 @@ def workflow_subagents(
     *,
     checkpointer: Checkpointer | None = None,
 ) -> list[CompiledSubAgent]:
+    if spec.is_async_business(sys.modules[__name__]):
+        return []
     return create_resume_subagents(model=model, checkpointer=checkpointer)
 
 
