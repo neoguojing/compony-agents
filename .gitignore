@@ -217,7 +217,6 @@ tempCodeRunnerFile.py
 # Local environment and persistent agent data
 .env.*
 !.env.example
-.agent-memory/
 
 # Build / tooling
 .uv/

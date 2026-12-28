@@ -24,7 +24,7 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 RUN useradd --create-home --uid 10001 app \
-    && mkdir -p /var/lib/compony-agents/memory \
+    && mkdir -p /var/lib/compony-agents \
     && chown -R app:app /var/lib/compony-agents
 WORKDIR /app
 COPY --from=builder /app/.venv /app/.venv

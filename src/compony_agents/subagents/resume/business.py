@@ -1,113 +1,74 @@
-"""Resume business: one class declaring its complete capability surface."""
+"""Resume business examples: one synchronous and one asynchronous declaration.
 
-from pathlib import Path
-from typing import Any
+A business registers in exactly one mode: either ``subagents`` (local deepagents
+``SubAgent`` / ``CompiledSubAgent``) or ``async_subagents`` (background
+``AsyncSubAgent``), never both. The two classes below are alternative
+implementations of the same ``resume`` business; register whichever mode the
+deployment needs (the default registry currently registers the async one).
+"""
 
-from langchain_core.language_models import BaseChatModel
-from langgraph.types import Checkpointer
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from deepagents import AsyncSubAgent, CompiledSubAgent
 
 from compony_agents.settings import get_settings
-from compony_agents.subagents.business import Business, TaskHandler
-from compony_agents.subagents.spec import SubagentSpec
+from compony_agents.subagents.business import Business
+from compony_agents.subagents.resume.parser import create_resume_parser_subagent
+
+if TYPE_CHECKING:
+    from langchain_core.language_models import BaseChatModel
+    from langgraph.types import Checkpointer
 
 
-class ResumeBusiness(Business):
-    """Resume intake, parsing, search, and candidate management."""
+class ResumeSyncBusiness(Business):
+    """Synchronous example: wraps the resume PDF workflow as a local subagent.
+
+    ``create_subagents`` returns a native ``CompiledSubAgent`` built from the
+    resume parser graph, which the Supervisor delegates to through the ``task``
+    tool. A declarative ``Business.subagents`` array (or ``self.subagent(...)``)
+    works the same way when no runtime model/checkpointer is required.
+    """
+
+    name = "resume"
+    description = "Resume intake, parsing, search, and candidate management (synchronous)."
+
+    def create_subagents(
+        self,
+        model: BaseChatModel,
+        *,
+        checkpointer: Checkpointer | None = None,
+    ) -> list[CompiledSubAgent]:
+        settings = get_settings()
+        return [
+            create_resume_parser_subagent(
+                model=model,
+                allowed_file_root=settings.business("resume").get_path("file_dir"),
+                checkpointer=checkpointer,
+            )
+        ]
+
+
+class ResumeAsyncBusiness(Business):
+    """Asynchronous example: one background subagent served by its own server.
+
+    The business only declares the native ``AsyncSubAgent``; the protocol server
+    handler for ``resume.pdf_parse`` lives in
+    ``protocol_server/servers/resume_pdf_parse.py``.
+    """
 
     name = "resume"
     description = "Resume intake, parsing, search, and candidate management."
-    memory_enabled = True
-    subagents = (
-        SubagentSpec(
-            name="resume_parser",
-            description="Parse one resume PDF into a validated candidate record.",
-            mode="workflow",  # deterministic DAG: extract → validate → guard → store
-            background=True,
+
+    async_subagents = (
+        AsyncSubAgent(
+            name="resume-async-pdf-parse",
+            description="Parse one resume PDF in the background and store the candidate.",
             graph_id="resume.pdf_parse",
-            async_name="resume-async-pdf-parse",
-            async_description=("Parse one resume PDF in the background and store the candidate."),
         ),
     )
-    mcp_server = "resume"
-    mcp_tools = (
-        "create_resume",
-        "get_resume",
-        "search_resumes",
-        "update_resume",
-        "delete_resume",
-    )
 
-    # Local-development fallbacks; deployments override via RESUME_* env.
-    DEFAULTS = {
-        "mcp_url": "http://localhost:4000/resume_mcp/mcp",
-        "database_url": "postgresql://admin:123456@localhost:5432/resumes",
-    }
 
-    @classmethod
-    def _namespace(cls, settings: Any) -> Any:
-        return settings.business(cls.name)  # type: ignore[attr-defined]
-
-    @classmethod
-    def mcp_url(cls, settings: Any, default: str | None = None) -> str:
-        return cls._namespace(settings).get(
-            "mcp_url",
-            cls.DEFAULTS["mcp_url"] if default is None else default,
-        )
-
-    @classmethod
-    def database_url(cls, settings: Any, default: str | None = None) -> str:
-        return cls._namespace(settings).get(
-            "database_url",
-            cls.DEFAULTS["database_url"] if default is None else default,
-        )
-
-    @classmethod
-    def file_dir(cls, settings: Any) -> Path | None:
-        return cls._namespace(settings).get_path("file_dir")
-
-    def mcp_connection(self, settings: Any) -> dict[str, Any]:
-        """MCP connection declaration (``RESUME_MCP_URL`` env namespace; no config file)."""
-        return {
-            "mcpServers": {
-                self.mcp_server: {
-                    "url": self.mcp_url(settings),
-                    "headers": {
-                        "x-litellm-api-key": f"Bearer {getattr(settings, 'litellm_master_key', '')}"
-                    },
-                }
-            }
-        }
-
-    def task_handlers(
-        self,
-        model: BaseChatModel,
-        checkpointer: Checkpointer | None,
-    ) -> dict[str, TaskHandler]:
-        """Assistant-id -> async handler, served by this business's protocol server."""
-        from compony_agents.subagents.resume.parser import create_resume_parser_graph
-
-        settings = get_settings()
-        resume_graph = create_resume_parser_graph(
-            model=model,
-            checkpointer=checkpointer,
-            allowed_file_root=self.file_dir(settings),
-        )
-
-        async def parse_resume_pdf(payload: dict[str, Any], task_id: str) -> dict[str, Any]:
-            file_path = payload.get("file_path")
-            if not isinstance(file_path, str) or not file_path:
-                raise ValueError("resume.pdf_parse payload requires a file_path.")
-            return await resume_graph.ainvoke(
-                {"file_path": file_path},
-                config={"configurable": {"thread_id": task_id}},
-            )
-
-        return {
-            "resume.pdf_parse": parse_resume_pdf,
-        }
-
-    def build_mcp_server(self) -> Any:
-        """Return a fresh resume FastMCP; run standalone in its own service."""
-        from compony_agents.subagents.resume.mcp.server import build_server
-
-        return build_server()
+# Backward-compatible name for the registered async business.
+ResumeBusiness = ResumeSyncBusiness

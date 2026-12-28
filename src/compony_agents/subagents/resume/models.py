@@ -6,6 +6,17 @@ from typing import Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+_EMAIL_RE = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
+
+
+def _normalize_email(value: str | None) -> str | None:
+    if value is None:
+        return None
+    normalized = value.strip()
+    if normalized and not _EMAIL_RE.fullmatch(normalized):
+        raise ValueError("email must be a valid email address")
+    return normalized or None
+
 
 class WorkExperience(BaseModel):
     company: str = Field(min_length=1)
@@ -56,12 +67,7 @@ class ResumeCreate(BaseModel):
     @field_validator("email")
     @classmethod
     def validate_email(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        normalized = value.strip()
-        if normalized and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", normalized):
-            raise ValueError("email must be a valid email address")
-        return normalized or None
+        return _normalize_email(value)
 
 
 class ResumeUpdate(BaseModel):
@@ -94,12 +100,7 @@ class ResumeUpdate(BaseModel):
     @field_validator("email")
     @classmethod
     def validate_email(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        normalized = value.strip()
-        if normalized and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", normalized):
-            raise ValueError("email must be a valid email address")
-        return normalized or None
+        return _normalize_email(value)
 
 
 class ResumeRecord(ResumeCreate):

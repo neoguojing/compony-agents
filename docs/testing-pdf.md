@@ -29,8 +29,7 @@ docker compose ps             # 等待所有服务 healthy
 
 ```bash
 curl -fsS http://localhost:8000/healthz
-curl -fsS http://localhost:8000/agents    | python3 -m json.tool
-curl -fsS http://localhost:8000/agents   | python3 -m json.tool   # resume 的 async_subagents；不会有同步 resume domain
+curl -fsS http://localhost:8000/agents | python3 -m json.tool   # 查看 async_subagents；默认注册的 resume 没有同步 agent
 ```
 
 配置了 `AGUI_API_KEY` 时,后续所有 `/agent` 请求都要加 `-H "Authorization: Bearer <AGUI_API_KEY>"`。
@@ -90,13 +89,11 @@ open("data/resumes/fake.pdf", "wb").write(b"not a pdf at all")
 
 ## 4. Resume 的注册形态
 
-`resume` 是异步业务：Supervisor 只注册 `resume-async-pdf-parse`，不会注册同步
-`resume` 领域 Agent 或 `resume_parser` 同步子 Agent。`AGUI_AGENT_DOMAIN` 不能把
-异步业务改成同步；执行入口见下一节。
+默认注册的 `ResumeBusiness`（`ResumeAsyncBusiness` 别名）是异步业务：Supervisor 只注册 `resume-async-pdf-parse`，不会注册同步子 Agent；执行入口见下一节。`resume/business.py` 中另有未登记的 `ResumeSyncBusiness` 作为同步注册示例。
 
 ## 5. 调用 API:异步后台任务(resume.pdf_parse)
 
-长任务走 deepagents 原生 AsyncSubAgent:Supervisor 用 `start_async_task` 把 run 提交到 resume 业务的 Agent Protocol server(`agent-server`,即 `compony_agents.protocol_server`,assistant_id=workflow id),立即拿到 task id;`check_async_task` 查询。
+长任务走 deepagents 原生 AsyncSubAgent:Supervisor 用 `start_async_task` 把 run 提交到 `resume.pdf_parse` 专属的 Agent Protocol server(`agent-server`,即 `compony_agents.protocol_server`,assistant_id=graph_id),立即拿到 task id;`check_async_task` 查询。
 
 ```bash
 curl -N -s http://localhost:8000/agent \
@@ -134,7 +131,7 @@ curl -N -s http://localhost:8000/agent \
 - `resume` 是异步-only，不向 Supervisor 暴露同步 MCP 搜索/CRUD 工具；落库使用直接查库验证:
 
   ```bash
-  docker compose exec -T postgres psql -U resume -d resumes \
+  docker compose exec -T postgres psql -U admin -d resumes \
     -c "select id, full_name, email, years_experience, created_at
         from resumes order by created_at desc limit 5;"
   ```
@@ -144,7 +141,7 @@ curl -N -s http://localhost:8000/agent \
 | 用例 | 请求路径 | 预期行为 |
 | --- | --- | --- |
 | 加密 PDF | `.../encrypted.pdf` | 报错 `Encrypted PDF files are not supported`,任务 `failed`,不落库 |
-| 越界路径 | `/etc/passwd` 或 `/var/lib/compony-agents/memory/x.pdf` | 报错 `must be under the configured directory` |
+| 越界路径 | `/etc/passwd` | 报错 `must be under the configured directory` |
 | 不存在的文件 | `.../absent.pdf` | 报错 `PDF file does not exist` |
 | 坏 PDF | `.../fake.pdf`(无 `%PDF-` 魔数) | 报错 `File is not a valid PDF` |
 | 无效字段文本 | 解析一份与简历无关的乱码 PDF | `status=needs_review`;LLM 最多调用 3 次(初次 + 2 次定向重试),`resumes` 表无新记录 |
@@ -169,7 +166,7 @@ uv run --extra dev pytest tests/test_pdf_parser.py tests/test_pdf_parser_real.py
 # DATABASE_URL 默认已指向 localhost:5432(先按 develop.md §3 起本机 PostgreSQL);
 # .env 另设 RESUME_FILE_DIR=<本机绝对路径>/data/resumes、RESUME_MCP_URL 指向可访问的 MCP
 make run          # 终端 1:API :8000
-make run-protocol-server   # 终端 2:后台任务协议服务器(PROTOCOL_BUSINESSES=resume,测第 5 节需要)
+make run-protocol-server   # 终端 2:后台任务协议服务器(默认 GRAPH_ID=resume.pdf_parse,测第 5 节需要)
 make run-resume-mcp      # 终端 3:resume 业务 MCP 服务(后台解析入库需要)
 ```
 
@@ -177,11 +174,10 @@ make run-resume-mcp      # 终端 3:resume 业务 MCP 服务(后台解析入库�
 
 ## 8. 验收清单
 
-- [ ] `/healthz`、`/agents`、`agent-server:/ok`、resume-mcp 端口存活正常；resume 的两个异步任务已注册且没有同步 domain
+- [ ] `/healthz`、`/agents`、`agent-server:/ok`、resume-mcp 端口存活正常；resume 的异步任务 `resume-async-pdf-parse` 已注册且没有同步 agent
 - [ ] 文字 PDF 异步解析:`status=saved`,`ocr_used=false`,数据库可查到简历
 - [ ] 扫描 PDF:自动 OCR,`ocr_used=true`,落库
 - [ ] 异步任务:`start_async_task` 立即返回;run 状态 pending → running → success;`check_async_task` 可查结果;`protocol_runs` 表同步
-- [ ] 批量解析:逐项结果,单项失败不阻断
 - [ ] 加密 / 越界 / 不存在 / 坏文件:按第 6.2 节预期报错,均不落库
 - [ ] 字段无效文本:`needs_review`,模型调用 ≤3 次
 - [ ] `make test` / 第 7.1 节用例全绿

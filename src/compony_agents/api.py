@@ -4,15 +4,10 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from compony_agents.agents.registry import discover_agents
 from compony_agents.agui import register_agui_endpoint
 from compony_agents.persistence import get_postgres_resources
 from compony_agents.settings import get_settings
-from compony_agents.subagents.registry import (
-    BUSINESSES,
-    enabled_businesses,
-    synchronous_businesses,
-)
+from compony_agents.subagents.registry import get_registry
 
 
 @asynccontextmanager
@@ -58,32 +53,27 @@ def healthz() -> dict[str, str]:
 @app.get("/agents", tags=["agents"])
 def list_agents() -> dict[str, object]:
     settings = get_settings()
-    businesses = enabled_businesses(settings)
-    sync_businesses = synchronous_businesses(businesses)
-    enabled_domains = {business.name for business in sync_businesses}
-    agents = [
-        agent
-        for agent in discover_agents(settings.agent_config_dir)
-        if agent.domain in enabled_domains
-    ]
-    subagents_by_domain = {agent.domain: list(agent.subagents) for agent in agents}
-    async_by_domain: dict[str, list[str]] = {}
+    registry = get_registry()
+    businesses = registry.enabled_businesses(settings)
+    sync_businesses = registry.synchronous_businesses(businesses)
+    agents: list[dict[str, object]] = []
     for business in sync_businesses:
-        subagents = subagents_by_domain.setdefault(business.name, [])
-        for subagent_name in business.workflow_map.values():
-            if subagent_name not in subagents:
-                subagents.append(subagent_name)
-    for business in businesses:
-        async_by_domain[business.name] = [spec["name"] for spec in business.async_assistants]
-    return {
-        "agents": [
+        configs = business.subagent_configs()
+        agents.append(
             {
-                "domain": agent.domain,
-                "subagents": subagents_by_domain[agent.domain],
-                "skills": list(agent.skills),
+                "business": business.name,
+                "subagents": [subagent["name"] for subagent in configs],
+                "skills": sorted(
+                    {skill for subagent in configs for skill in (subagent.get("skills") or [])}
+                ),
             }
-            for agent in agents
-        ],
-        "async_subagents": async_by_domain,
-        "registered_businesses": sorted(BUSINESSES),
+        )
+    async_by_business: dict[str, list[str]] = {
+        business.name: [spec["name"] for spec in business.async_subagent_configs()]
+        for business in businesses
+    }
+    return {
+        "agents": agents,
+        "async_subagents": async_by_business,
+        "registered_businesses": registry.names,
     }

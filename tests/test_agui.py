@@ -1,4 +1,3 @@
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -60,11 +59,10 @@ def test_agui_cors_follows_configured_origins() -> None:
 def test_agents_endpoint_reports_enabled_business_and_subagents(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    subagents_dir = Path(api.__file__).parent / "subagents"
     monkeypatch.setattr(
         api,
         "get_settings",
-        lambda: SimpleNamespace(agent_config_dir=subagents_dir, enabled_subagents="*"),
+        lambda: SimpleNamespace(enabled_subagents="*"),
     )
 
     payload = api.list_agents()
@@ -73,3 +71,47 @@ def test_agents_endpoint_reports_enabled_business_and_subagents(
         "resume-async-pdf-parse",
     ]
     assert payload["registered_businesses"] == ["resume"]
+
+
+def test_agents_endpoint_lists_declarative_agent_subagents(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from compony_agents.subagents.business import Business
+
+    class TalentBusiness(Business):
+        name = "talent"
+        description = "Talent."
+        subagents = (
+            {
+                "name": "advisor",
+                "description": "Answers policy questions.",
+                "system_prompt": "Answer policy questions.",
+                "skills": ["/skills/advisor/"],
+            },
+            {
+                "name": "screen",
+                "description": "Screens one candidate.",
+                "system_prompt": "Screen one candidate.",
+            },
+        )
+
+    business = TalentBusiness()
+    from compony_agents.subagents.registry import BusinessRegistry
+
+    factory = BusinessRegistry.from_businesses({"talent": business})
+    monkeypatch.setattr(
+        api,
+        "get_settings",
+        lambda: SimpleNamespace(enabled_subagents="*"),
+    )
+    monkeypatch.setattr(api, "get_registry", lambda: factory)
+
+    payload = api.list_agents()
+
+    assert payload["agents"] == [
+        {
+            "business": "talent",
+            "subagents": ["advisor", "screen"],
+            "skills": ["/skills/advisor/"],
+        }
+    ]

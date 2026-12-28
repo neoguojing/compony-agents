@@ -4,7 +4,6 @@ import json
 from datetime import UTC, datetime
 from typing import Any
 
-from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool
 
 RUN_COLUMNS = "run_id, thread_id, assistant_id, status, created_at, error"
@@ -28,7 +27,6 @@ CREATE TABLE IF NOT EXISTS protocol_runs (
 
 # Agent Protocol run lifecycle used by the deepagents middleware.
 ACTIVE_RUN_STATUSES = ("pending", "running")
-TERMINAL_RUN_STATUSES = ("success", "error", "cancelled")
 
 
 def _now() -> str:
@@ -127,17 +125,6 @@ class ProtocolStore:
             row = await cur.fetchone()
         return _serialize_run(row) if row else None
 
-    async def list_active_runs(self, thread_id: str) -> list[dict[str, Any]]:
-        placeholders = ", ".join(["%s"] * len(ACTIVE_RUN_STATUSES))
-        async with self._pool.connection() as conn:
-            cur = await conn.execute(
-                f"SELECT {RUN_COLUMNS} FROM protocol_runs "
-                f"WHERE thread_id = %s AND status IN ({placeholders})",
-                (thread_id, *ACTIVE_RUN_STATUSES),
-            )
-            rows = await cur.fetchall()
-        return [_serialize_run(row) for row in rows]
-
     async def update_run(
         self, run_id: str, status: str, error: str | None = None
     ) -> dict[str, Any] | None:
@@ -180,13 +167,3 @@ def _as_json(value: Any, default: Any) -> Any:
     if isinstance(value, str):
         return json.loads(value or json.dumps(default))
     return default
-
-
-def build_pool(database_url: str) -> AsyncConnectionPool:
-    return AsyncConnectionPool(
-        database_url,
-        kwargs={"autocommit": True, "prepare_threshold": 0, "row_factory": dict_row},
-        min_size=1,
-        max_size=5,
-        open=False,
-    )

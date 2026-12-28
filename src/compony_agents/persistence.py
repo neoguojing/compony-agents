@@ -55,13 +55,12 @@ class LazyAsyncPostgresSaver(BaseCheckpointSaver):
 
 
 class PostgresResources:
-    """Own the connection pools shared by LangGraph state and long-term memory.
+    """Own the connection pools shared by LangGraph state and the long-term store.
 
-    Graphs in this platform run through async entry points (AG-UI stream and
-    the task worker's ``ainvoke``), so the checkpointer must be the async
-    ``AsyncPostgresSaver`` backed by ``AsyncConnectionPool``; a sync saver
-    raises ``NotImplementedError`` from ``aget_tuple``. The sync pool still
-    serves the task queue and the long-term store tools.
+    Graphs run through async entry points (AG-UI streaming and protocol run
+    handlers), so the checkpointer is the async ``AsyncPostgresSaver`` backed by
+    ``AsyncConnectionPool``; a sync saver raises ``NotImplementedError`` from
+    ``aget_tuple``. The sync pool serves ``PostgresStore``.
     """
 
     def __init__(self, dsn: str):

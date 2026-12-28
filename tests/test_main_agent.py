@@ -1,161 +1,11 @@
-from pathlib import Path
-from types import SimpleNamespace
-
 import pytest
-from langchain_core.runnables import RunnableLambda
+from langchain.agents.middleware import AgentMiddleware
 
-from compony_agents.agents import main_agent, runtime
+from compony_agents import main_agent
+from compony_agents.middleware import LoggingMiddleware
+from compony_agents.settings import Settings
+from compony_agents.subagents import registry as subagent_registry
 from compony_agents.subagents.business import Business
-
-
-def test_create_domain_subagents_isolates_tools_and_loads_agent_context(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    config_dir = tmp_path / "domains"
-    billing_dir = config_dir / "billing"
-    skills_dir = billing_dir / "skills" / "invoice_review"
-    skills_dir.mkdir(parents=True)
-    (billing_dir / "agent.md").write_text(
-        "Handles invoice and billing questions.", encoding="utf-8"
-    )
-    (skills_dir / "SKILL.md").write_text("Review invoice details.", encoding="utf-8")
-    support_dir = config_dir / "shipping"
-    support_dir.mkdir()
-    (support_dir / "agent.md").write_text("Handles customer requests.", encoding="utf-8")
-
-    memory_dir = tmp_path / "memory"
-    memory_file = memory_dir / "billing" / "AGENTS.md"
-    memory_file.parent.mkdir(parents=True)
-    memory_file.write_text("Billing-specific guidance.", encoding="utf-8")
-
-    billing_tools = [object()]
-    resume_parser = {"name": "resume_parser", "description": "Parse resumes"}
-    received_tools: dict[str, object] = {}
-    received_subagents: dict[str, object] = {}
-    monkeypatch.setattr(
-        runtime,
-        "get_settings",
-        lambda: SimpleNamespace(agent_config_dir=config_dir, agent_memory_dir=memory_dir),
-    )
-
-    def create_domain_agent(
-        domain: str,
-        *,
-        config_dir: Path,
-        tools: object,
-        additional_subagents: object,
-    ) -> RunnableLambda:
-        received_tools[domain] = tools
-        received_subagents[domain] = additional_subagents
-        return RunnableLambda(lambda state: state)
-
-    monkeypatch.setattr(runtime, "create_domain_agent", create_domain_agent)
-
-    subagents = runtime.create_domain_subagents(
-        config_dir=config_dir,
-        tools_by_domain={"billing": billing_tools},
-        subagents_by_domain={"billing": [resume_parser]},
-    )
-    billing = next(agent for agent in subagents if agent["name"] == "billing")
-    result = billing["runnable"].invoke({"messages": [{"role": "user", "content": "Review this"}]})
-
-    assert {agent["name"] for agent in subagents} == {"billing", "shipping"}
-    assert billing["description"] == "Handles invoice and billing questions."
-    assert received_tools == {"billing": billing_tools, "shipping": None}
-    assert received_subagents == {"billing": [resume_parser], "shipping": None}
-    assert result["files"]["/skills/invoice_review/SKILL.md"]["content"] == (
-        "Review invoice details."
-    )
-    assert result["files"]["/memory/AGENTS.md"]["content"] == "Billing-specific guidance."
-
-
-async def test_with_agent_files_uses_async_agent_path() -> None:
-    from compony_agents.agents.runtime import _with_agent_files
-
-    class AsyncOnlyAgent:
-        async def ainvoke(self, state: dict, config: object = None) -> dict:
-            return {**state, "answered": True}
-
-        def invoke(self, state: dict, config: object = None) -> dict:
-            raise AssertionError("awaiting must use ainvoke, not the sync branch")
-
-    files = {"/memory/AGENTS.md": {"content": "guidance", "encoding": "utf-8"}}
-    runnable = _with_agent_files(AsyncOnlyAgent(), files)
-
-    result = await runnable.ainvoke({"messages": [], "files": {}})
-
-    assert result["answered"] is True
-    assert result["files"]["/memory/AGENTS.md"]["content"] == "guidance"
-
-
-def test_create_domain_subagents_rejects_tools_for_unknown_domains(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    config_dir = tmp_path / "domains"
-    (config_dir / "billing").mkdir(parents=True)
-    (config_dir / "billing" / "agent.md").write_text("Billing.", encoding="utf-8")
-    monkeypatch.setattr(
-        runtime,
-        "get_settings",
-        lambda: SimpleNamespace(agent_config_dir=config_dir, agent_memory_dir=tmp_path),
-    )
-
-    with pytest.raises(LookupError, match="unknown"):
-        runtime.create_domain_subagents(config_dir=config_dir, tools_by_domain={"unknown": []})
-
-
-def test_create_domain_agent_registers_compiled_domain_subagents(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    config_dir = tmp_path / "domains"
-    resume_dir = config_dir / "resume"
-    skills_dir = resume_dir / "skills" / "recruiter-memory"
-    skills_dir.mkdir(parents=True)
-    (resume_dir / "agent.md").write_text("Resume specialist.", encoding="utf-8")
-    (skills_dir / "SKILL.md").write_text("Use resume memory tools.", encoding="utf-8")
-    child = {"name": "resume_parser", "description": "Parse one resume"}
-    captured: dict[str, object] = {}
-    monkeypatch.setattr(
-        runtime,
-        "get_settings",
-        lambda: SimpleNamespace(
-            agent_config_dir=config_dir,
-            agent_memory_dir=tmp_path / "memory",
-            litellm_master_key="test-key",
-            openai_base_url="http://localhost/v1",
-            openai_model="test-model",
-        ),
-    )
-    monkeypatch.setattr(runtime, "ChatOpenAI", lambda **_: "model")
-    monkeypatch.setattr(
-        runtime,
-        "create_deep_agent",
-        lambda **kwargs: captured.update(kwargs) or "compiled-domain-agent",
-    )
-
-    agent = runtime.create_domain_agent("resume", additional_subagents=[child])
-
-    assert agent == "compiled-domain-agent"
-    assert captured["subagents"] == [child]
-    assert captured["skills"] == ["/skills/recruiter-memory/"]
-
-
-def test_create_domain_subagents_rejects_enabled_domain_without_configuration(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    config_dir = tmp_path / "domains"
-    monkeypatch.setattr(
-        runtime,
-        "get_settings",
-        lambda: SimpleNamespace(agent_config_dir=config_dir, agent_memory_dir=tmp_path),
-    )
-
-    with pytest.raises(LookupError, match="enabled domain"):
-        runtime.create_domain_subagents(config_dir=config_dir, enabled_domains=["resume"])
 
 
 class _FakeBusiness(Business):
@@ -166,356 +16,161 @@ class _FakeBusiness(Business):
         self,
         name: str,
         *,
-        business_tools: list | None = None,
-        workflows: list | None = None,
+        created_subagents: list | None = None,
         async_specs: list | None = None,
-        subagents: list | None = None,
     ) -> None:
         self.name = name
         self.description = f"{name} business."
-        self.subagents = tuple(subagents or ())
-        self._business_tools = list(business_tools or [])
-        self._workflows = list(workflows or [])
-        self._async_specs = list(async_specs or [])
+        self.subagents = ()
+        self.async_subagents = tuple(async_specs or ())
+        self._created_subagents = list(created_subagents or [])
+        self._async_specs = list(async_specs or ())
 
-    def tools(self, settings: object) -> list:
-        return list(self._business_tools)
+    def create_subagents(
+        self,
+        model: object,
+        *,
+        checkpointer: object = None,
+    ) -> list:
+        return list(self._created_subagents)
 
-    def workflow_subagents(self, model: object, *, checkpointer: object = None) -> list:
-        return list(self._workflows)
-
-    def async_subagents(self, settings: object) -> list:
+    def create_async_subagents(self) -> list:
         return list(self._async_specs)
 
 
 def _fake_business(
     name: str,
     *,
-    business_tools: list | None = None,
-    workflows: list | None = None,
+    created_subagents: list | None = None,
     async_specs: list | None = None,
-    subagents: list | None = None,
 ) -> _FakeBusiness:
-    return _FakeBusiness(
-        name,
-        business_tools=business_tools,
-        workflows=workflows,
-        async_specs=async_specs,
-        subagents=subagents,
-    )
+    return _FakeBusiness(name, created_subagents=created_subagents, async_specs=async_specs)
 
 
-def _patch_supervisor(monkeypatch: pytest.MonkeyPatch, settings: SimpleNamespace) -> dict:
+def _settings(**overrides: object) -> Settings:
+    values: dict[str, object] = {
+        "_env_file": None,
+        "database_url": "",
+        "litellm_master_key": "test-key",
+        "openai_base_url": "http://localhost/v1",
+        "openai_model": "test-model",
+        "agent_protocol_url": "",
+    }
+    values.update(overrides)
+    return Settings(**values)  # type: ignore[arg-type]
+
+
+def _patch_supervisor(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    settings: Settings | None = None,
+    businesses: list | None = None,
+) -> dict:
     captured: dict[str, object] = {}
-    monkeypatch.setattr(main_agent, "get_settings", lambda: settings)
-    monkeypatch.setattr(main_agent, "load_agent", lambda *_: None)
-    monkeypatch.setattr(main_agent, "ChatOpenAI", lambda **_: "model")
+    monkeypatch.setattr(main_agent, "get_settings", lambda: settings or _settings())
+    monkeypatch.setattr(main_agent, "create_chat_model", lambda _settings: "model")
     monkeypatch.setattr(
         main_agent,
         "create_deep_agent",
         lambda **kwargs: captured.update(kwargs) or "compiled-main-graph",
     )
+    factory = subagent_registry.BusinessRegistry.from_businesses(
+        {business.name: business for business in (businesses or [])}
+    )
+    monkeypatch.setattr(main_agent, "get_registry", lambda: factory)
     return captured
 
 
 def test_create_main_graph_builds_generic_supervisor(
-    tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    settings = SimpleNamespace(
-        agui_agent_domain="billing",
-        agent_config_dir=tmp_path,
-        litellm_master_key="test-key",
-        openai_base_url="http://localhost/v1",
-        openai_model="test-model",
-        database_url="",
-    )
-    billing_tools = [object()]
-    domain_subagents = [{"name": "billing", "description": "Billing specialist"}]
-    captured = _patch_supervisor(monkeypatch, settings)
-    monkeypatch.setattr(main_agent, "create_domain_subagents", lambda **_: domain_subagents)
-    monkeypatch.setattr(
-        main_agent,
-        "enabled_businesses",
-        lambda _settings: [_fake_business("billing", business_tools=billing_tools)],
-    )
+    subagents = [{"name": "billing", "description": "Billing specialist"}]
+    business = _fake_business("billing", created_subagents=subagents)
+    captured = _patch_supervisor(monkeypatch, businesses=[business])
 
     main_tools = [object()]
-    graph = main_agent.create_main_graph(
-        domain_tools={"billing": [object()]},
-        tools=main_tools,
-    )
+    graph = main_agent.create_main_graph(tools=main_tools)
 
     assert graph == "compiled-main-graph"
     assert captured["name"] == "main_agent"
     assert captured["tools"] == main_tools
-    assert captured["subagents"] == domain_subagents
-    assert captured["middleware"] == []
+    assert captured["subagents"] == subagents
+    middleware = captured["middleware"]
+    assert len(middleware) == 1
+    assert isinstance(middleware[0], LoggingMiddleware)
     assert "general-purpose main agent and supervisor" in captured["system_prompt"]
-    assert "`billing` specialist as a starting point" in captured["system_prompt"]
 
 
 def test_create_main_graph_merges_async_subagent_specs(
-    tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    settings = SimpleNamespace(
-        agui_agent_domain="",
-        agent_config_dir=tmp_path,
-        litellm_master_key="test-key",
-        openai_base_url="http://localhost/v1",
-        openai_model="test-model",
-        database_url="",
-    )
     async_spec = {
         "name": "billing-async-worker",
         "description": "Background billing job",
         "graph_id": "billing.heavy",
         "url": "http://agent-server:2024",
     }
-    captured = _patch_supervisor(monkeypatch, settings)
-    monkeypatch.setattr(
-        main_agent,
-        "create_domain_subagents",
-        lambda **kwargs: captured.update(kwargs) or [],
-    )
-    from compony_agents.subagents.spec import SubagentSpec
-
-    monkeypatch.setattr(
-        main_agent,
-        "enabled_businesses",
-        lambda _settings: [
-            _fake_business(
-                "billing",
-                async_specs=[async_spec],
-                subagents=[
-                    SubagentSpec(
-                        name="worker",
-                        description="Background billing job",
-                        mode="workflow",
-                        background=True,
-                        graph_id="billing.heavy",
-                    )
-                ],
-            )
-        ],
-    )
+    business = _fake_business("billing", async_specs=[async_spec])
+    captured = _patch_supervisor(monkeypatch, businesses=[business])
 
     main_agent.create_main_graph()
 
     assert captured["subagents"] == [async_spec]
-    assert captured["enabled_domains"] == []
-    assert captured["tools_by_domain"] == {}
-    assert "start_async_task" in captured["system_prompt"]
 
 
-def test_create_main_graph_registers_business_workflows_under_domain(
-    tmp_path: Path,
+def test_create_main_graph_requires_unique_subagent_names(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    settings = SimpleNamespace(
-        agui_agent_domain="resume",
-        agent_config_dir=tmp_path,
-        litellm_master_key="test-key",
-        openai_base_url="http://localhost/v1",
-        openai_model="test-model",
-        database_url="",
-    )
-    resume_workflows = [
-        {"name": "resume_parser", "description": "Parse one resume"},
-    ]
-    resume_domain = {"name": "resume", "description": "Resume domain"}
-    captured = _patch_supervisor(monkeypatch, settings)
-    business_tools = [object()]
-    monkeypatch.setattr(
-        main_agent,
-        "enabled_businesses",
-        lambda _settings: [
-            _fake_business("resume", business_tools=business_tools, workflows=resume_workflows)
-        ],
-    )
-    monkeypatch.setattr(
-        main_agent,
-        "create_domain_subagents",
-        lambda **kwargs: captured.update(kwargs) or [resume_domain],
-    )
-
-    main_agent.create_main_graph()
-
-    assert captured["subagents_by_domain"] == {"resume": resume_workflows}
-    assert captured["tools_by_domain"] == {"resume": business_tools}
-    assert captured["enabled_domains"] == ["resume"]
-
-
-def test_create_main_graph_rejects_disabled_domain(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    settings = SimpleNamespace(
-        agui_agent_domain="ghost",
-        agent_config_dir=tmp_path,
-        litellm_master_key="test-key",
-        openai_base_url="http://localhost/v1",
-        openai_model="test-model",
-        database_url="",
-    )
-    _patch_supervisor(monkeypatch, settings)
-    monkeypatch.setattr(
-        main_agent, "enabled_businesses", lambda _settings: [_fake_business("resume")]
-    )
-
-    with pytest.raises(LookupError, match="not an enabled synchronous business"):
-        main_agent.create_main_graph(domain="ghost")
-
-
-def test_create_main_graph_ignores_async_business_domain_preference(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    from compony_agents.subagents.spec import SubagentSpec
-
-    settings = SimpleNamespace(
-        agui_agent_domain="resume",
-        agent_config_dir=tmp_path,
-        litellm_master_key="test-key",
-        openai_base_url="http://localhost/v1",
-        openai_model="test-model",
-        database_url="",
-    )
-    captured = _patch_supervisor(monkeypatch, settings)
-    monkeypatch.setattr(
-        main_agent,
-        "enabled_businesses",
-        lambda _settings: [
+    _patch_supervisor(
+        monkeypatch,
+        businesses=[
             _fake_business(
-                "resume",
-                subagents=[
-                    SubagentSpec(
-                        name="parse",
-                        description="Parse a resume.",
-                        mode="workflow",
-                        background=True,
-                        graph_id="resume.parse",
-                    )
+                "billing",
+                created_subagents=[
+                    {"name": "billing", "description": "first"},
+                    {"name": "billing", "description": "second"},
                 ],
             )
         ],
     )
 
-    main_agent.create_main_graph()
-
-    assert "`resume` specialist as a starting point" not in captured["system_prompt"]
-    assert "Ignoring AGUI_AGENT_DOMAIN='resume'" in caplog.text
-
-
-def test_create_main_graph_enforces_unique_subagent_names(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    settings = SimpleNamespace(
-        agui_agent_domain="billing",
-        agent_config_dir=tmp_path,
-        litellm_master_key="test-key",
-        openai_base_url="http://localhost/v1",
-        openai_model="test-model",
-        database_url="",
-    )
-    duplicate = {"name": "billing", "description": "collides with the domain agent"}
-    _patch_supervisor(monkeypatch, settings)
-    monkeypatch.setattr(
-        main_agent, "create_domain_subagents", lambda **_: [{"name": "billing", "description": "x"}]
-    )
-    monkeypatch.setattr(
-        main_agent, "enabled_businesses", lambda _settings: [_fake_business("billing")]
-    )
-
     with pytest.raises(ValueError, match="unique"):
-        main_agent.create_main_graph(additional_subagents=[duplicate])
+        main_agent.create_main_graph()
 
 
-def _two_business_settings(tmp_path, **overrides):  # pragma: no cover - test helper
-    return SimpleNamespace(
-        agent_config_dir=tmp_path,
-        litellm_master_key="test-key",
-        openai_base_url="http://localhost/v1",
-        openai_model="test-model",
-        database_url="",
-        **overrides,
-    )
-
-
-def test_create_main_graph_routes_multi_business_without_a_favoured_domain(
-    tmp_path,
+def test_create_main_graph_aggregates_multiple_businesses(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """AGUI_AGENT_DOMAIN unset must not silently pick one business out of several.
-
-    The single-business default ("resume") made the supervisor biased toward a domain
-    that later deployments may not even enable; with no preference the routing is left to
-    each business's DESCRIPTION.
-    """
-    settings = _two_business_settings(tmp_path, agui_agent_domain="")
-    captured = _patch_supervisor(monkeypatch, settings)
-    monkeypatch.setattr(
-        main_agent,
-        "create_domain_subagents",
-        lambda **kwargs: (
-            captured.update(kwargs)
-            or [
-                {"name": "billing", "description": "Billing"},
-                {"name": "shipping", "description": "Shipping"},
-            ]
-        ),
-    )
-    monkeypatch.setattr(
-        main_agent,
-        "enabled_businesses",
-        lambda _settings: [_fake_business("billing"), _fake_business("shipping")],
+    captured = _patch_supervisor(
+        monkeypatch,
+        businesses=[
+            _fake_business(
+                "billing",
+                created_subagents=[{"name": "billing", "description": "Billing"}],
+            ),
+            _fake_business(
+                "shipping",
+                created_subagents=[{"name": "shipping", "description": "Shipping"}],
+            ),
+        ],
     )
 
     main_agent.create_main_graph()
 
-    assert "starting point" not in captured["system_prompt"]
-    assert captured["enabled_domains"] == ["billing", "shipping"]
-    # Both businesses still reach the supervisor as domain agents.
     assert [entry["name"] for entry in captured["subagents"]] == ["billing", "shipping"]
 
 
-def test_create_main_graph_prefers_the_only_business_when_nothing_is_configured(
-    tmp_path,
+def test_create_main_graph_appends_logging_after_custom_middleware(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    settings = _two_business_settings(tmp_path, agui_agent_domain="")
-    captured = _patch_supervisor(monkeypatch, settings)
-    monkeypatch.setattr(
-        main_agent, "create_domain_subagents", lambda **_: [{"name": "resume", "description": "x"}]
-    )
-    monkeypatch.setattr(
-        main_agent, "enabled_businesses", lambda _settings: [_fake_business("resume")]
-    )
+    class CustomMiddleware(AgentMiddleware):
+        pass
 
-    main_agent.create_main_graph()
+    custom = CustomMiddleware()
+    captured = _patch_supervisor(monkeypatch, businesses=[_fake_business("billing")])
 
-    assert "`resume` specialist as a starting point" in captured["system_prompt"]
+    main_agent.create_main_graph(middleware=[custom])
 
-
-def test_create_main_graph_checks_declared_subagents_against_built_graphs(
-    tmp_path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A business that declares a graph it does not build must fail at assembly."""
-    from compony_agents.subagents.spec import SubagentSpec
-
-    settings = _two_business_settings(tmp_path, agui_agent_domain="billing")
-    _patch_supervisor(monkeypatch, settings)
-    monkeypatch.setattr(main_agent, "create_domain_subagents", lambda **_: [])
-    declared = [SubagentSpec(name="intake", description="Runs intake.", mode="workflow")]
-    monkeypatch.setattr(
-        main_agent,
-        "enabled_businesses",
-        lambda _settings: [_fake_business("billing", subagents=declared, workflows=[])],
-    )
-
-    with pytest.raises(RuntimeError, match="declared but not provided: intake"):
-        main_agent.create_main_graph()
+    middleware = captured["middleware"]
+    assert middleware[0] is custom
+    assert isinstance(middleware[-1], LoggingMiddleware)

@@ -4,15 +4,15 @@
 
 ```text
 AG-UI Client → FastAPI(app) → Supervisor (deepagents create_deep_agent)
-   ├── 异步: resume AsyncSubAgent → agent-server（Agent Protocol）
+   ├── 异步: resume AsyncSubAgent → agent-server（Agent Protocol，每 graph_id 一实例）
    │        └─ PDF workflow → resume MCP（网关）→ DB: resumes
-   └── checkpoint / memory → DB: agent_platform
+   └── checkpoint / Store → DB: agent_platform
 
 MCP:  每业务一个独立 FastMCP 服务，LiteLLM 按业务配 mcp_servers 上游
 模型: 一律经 LiteLLM(/v1)，默认别名 qwen-27b → 宿主机 Ollama
 ```
 
-每个业务选择同步领域 Agent 或异步 AsyncSubAgent 注册，不会同时暴露两种委派入口。
+每个业务选择同步 subagent 或异步 AsyncSubAgent 注册，不会同时暴露两种委派入口。
 两个逻辑数据库由同一 PostgreSQL 实例承载：Agent 平台数据使用 `agent_platform`（checkpoint/Store/protocol threads+runs），resume 业务独占简历库 `resumes`（仅 MCP 网关内的 resume server 读写）。
 
 ## 快速启动
@@ -28,9 +28,8 @@ docker compose up --build -d
 
 ```bash
 curl -fsS http://localhost:8000/healthz
-curl -fsS http://localhost:8000/agents   # 业务 Agent、workflow、async subagents
-curl -fsS http://localhost:2024/ok       # resume 业务的 Agent Protocol server
-curl -fsS http://localhost:8002/ok       # MCP 网关（需经 compose 网络或调整端口映射）
+curl -fsS http://localhost:8000/agents   # 业务、同步 subagents、skills、async_subagents
+curl -fsS http://localhost:2024/ok       # resume.pdf_parse 的 Agent Protocol server
 ```
 
 `/healthz` 只检查服务状态，不会触发模型调用。全栈服务、端到端简历流程、AG-UI 调用和测试方式见[开发指南](./docs/develop.md)。
@@ -47,13 +46,16 @@ make check
 
 ```text
 src/compony_agents/
-├── agents/           # Supervisor 组装、领域 runtime、memory/MCP 装配
-├── subagents/        # 业务目录：每业务一目录，代码+prompt+skills+MCP 声明全自包含
-│   ├── registry.py   # 业务注册表（代码即注册，无 manifest 动态加载）
-│   └── resume/       # agent.md、skills/、business.py（ResumeBusiness 类）、mcp/、pdf_parser/…
-├── protocol_server/  # Agent Protocol server（每业务一实例，托管异步 subagent 运行）
+├── main_agent.py     # Supervisor 组装
+├── model.py          # ChatOpenAI 客户端工厂（API 与协议服务器共用）
+├── middleware.py     # 主 Agent 日志 middleware（打印完整 prompt 与模型返回）
+├── subagents/        # 业务目录：每业务一目录，代码+prompt+skills+MCP 服务端自包含
+│   ├── business.py   # Business 基类（原生 subagent 声明白）
+│   ├── registry.py   # BusinessRegistry 工厂（实例化/筛选/校验/聚合 + 协议传输解析）
+│   └── resume/       # business.py（同步/异步 Business 示例）、mcp/、pdf_parser/…
+├── protocol_server/  # Agent Protocol server（每个 async subagent graph_id 一个独立实例）
 ├── persistence.py    # 共享 PostgreSQL 资源（checkpointer/store/池）
-├── config/           # memory 说明等非业务资源
+├── settings.py       # 平台配置（业务专属值走 <BIZ>_<KEY> 命名空间）
 ├── api.py            # FastAPI endpoints
 └── agui.py           # AG-UI 接入
 ```
@@ -64,6 +66,6 @@ src/compony_agents/
 - [系统架构](./docs/architecture.md)：运行时装配、业务目录规范、数据流、MCP 网关、协议服务器和持久化。
 - [新增业务 Subagent](./docs/add-business.md)：以 resume 为例的目录、代码、配置和注册步骤。
 - [Subagent 注册流程](./docs/subagent-registration.md)：Business 子类声明面 → 注册表 → Supervisor 装配（代码走读）。
-- [协议服务器部署](./docs/protocol-server-guide.md)：新业务如何获得自己的 Agent Protocol 实例。
-- [业务 MCP 构建](./docs/mcp-server-guide.md)：新业务如何建独立 MCP 服务并接线 LiteLLM。
+- [Resume 协议服务器](./docs/protocol-server-guide.md)：resume.pdf_parse 的 Agent Protocol 实例部署与测试脚本。
+- [Resume MCP 服务](./docs/mcp-server-guide.md)：resume-mcp 独立部署、LiteLLM 接线与 CRUD 测试脚本。
 - [接口文档](./docs/api/README.md)：按服务（app / agent-server / 业务 MCP / litellm / postgres）整理的端点与工具契约；FastAPI 部分由 `make api-docs` 自动生成。

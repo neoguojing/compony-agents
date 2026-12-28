@@ -1,6 +1,5 @@
 """Private MCP service exposing CRUD operations for recruiter resume records."""
 
-import os
 from collections.abc import Callable
 from functools import lru_cache
 from typing import Any
@@ -8,9 +7,10 @@ from typing import Any
 from fastmcp import FastMCP
 
 from compony_agents.settings import get_settings
-from compony_agents.subagents.resume.business import ResumeBusiness
 from compony_agents.subagents.resume.mcp.store import PostgresResumeStore
 from compony_agents.subagents.resume.models import ResumeCreate, ResumeUpdate
+
+DEFAULT_DATABASE_URL = "postgresql://admin:123456@localhost:5432/resumes"
 
 
 @lru_cache(maxsize=4)
@@ -19,7 +19,9 @@ def _store_for_dsn(dsn: str) -> PostgresResumeStore:
 
 
 def _store() -> PostgresResumeStore:
-    return _store_for_dsn(ResumeBusiness.database_url(get_settings()))
+    settings = get_settings()
+    dsn = settings.business("resume").get("database_url", DEFAULT_DATABASE_URL)
+    return _store_for_dsn(dsn)
 
 
 def create_resume(resume: ResumeCreate) -> dict[str, Any]:
@@ -78,9 +80,10 @@ mcp = build_server()
 
 
 if __name__ == "__main__":
+    config = get_settings().business("resume")
     mcp.run(
         transport="streamable-http",
-        host=os.getenv("RESUME_MCP_HOST", "0.0.0.0"),
-        port=int(os.getenv("RESUME_MCP_PORT", "8002")),
+        host=config.get("mcp_host", "0.0.0.0"),
+        port=int(config.get("mcp_port", "8002")),
         stateless_http=True,
     )

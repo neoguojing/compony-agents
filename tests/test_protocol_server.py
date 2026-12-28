@@ -51,9 +51,6 @@ class InMemoryStore:
     async def get_run(self, run_id: str) -> dict[str, Any] | None:
         return self.runs.get(run_id)
 
-    async def list_active_runs(self, thread_id: str) -> list[dict[str, Any]]:
-        return [r for r in self.runs.values() if r["thread_id"] == thread_id]
-
     async def update_run(
         self, run_id: str, status: str, error: str | None = None
     ) -> dict[str, Any] | None:
@@ -86,10 +83,12 @@ def _wait_for_status(client: TestClient, thread_id: str, run_id: str, wanted: st
 
 
 @contextmanager
-def _client(store: InMemoryStore, registry: dict[str, Any], api_key: str = ""):
+def _client(store: InMemoryStore, assistant_id: str, handler: Any, api_key: str = ""):
     # Context manager keeps ONE portal/event loop across requests, so fire-and-forget
     # run tasks survive past the response that created them (and lifespan runs setup()).
-    with TestClient(create_app(store, registry, api_key=api_key)) as client:  # type: ignore[arg-type]
+    with TestClient(
+        create_app(store, assistant_id, handler, api_key=api_key)  # type: ignore[arg-type]
+    ) as client:
         yield client
 
 
@@ -108,7 +107,7 @@ async def _hang(payload: dict[str, Any], thread_id: str) -> dict[str, Any]:
 
 def test_run_lifecycle_success() -> None:
     store = InMemoryStore()
-    with _client(store, {"resume.pdf_parse": _echo}) as client:
+    with _client(store, "resume.pdf_parse", _echo) as client:
         thread_id = client.post("/threads").json()["thread_id"]
         run = client.post(
             f"/threads/{thread_id}/runs",
@@ -129,7 +128,7 @@ def test_run_lifecycle_success() -> None:
 
 def test_json_message_routes_payload() -> None:
     store = InMemoryStore()
-    with _client(store, {"custom.workflow": _echo}) as client:
+    with _client(store, "custom.workflow", _echo) as client:
         thread_id = client.post("/threads").json()["thread_id"]
         run = client.post(
             f"/threads/{thread_id}/runs",
@@ -145,7 +144,7 @@ def test_json_message_routes_payload() -> None:
 
 def test_handler_failure_recorded_as_error() -> None:
     store = InMemoryStore()
-    with _client(store, {"bad": _boom}) as client:
+    with _client(store, "bad", _boom) as client:
         thread_id = client.post("/threads").json()["thread_id"]
         run = client.post(
             f"/threads/{thread_id}/runs",
@@ -155,20 +154,27 @@ def test_handler_failure_recorded_as_error() -> None:
         assert "RuntimeError: graph exploded" in finished["error"]
 
 
-def test_unknown_assistant_rejected() -> None:
-    with _client(InMemoryStore(), {"known": _echo}) as client:
+def test_unknown_assistant_rejected_without_mutating_thread() -> None:
+    store = InMemoryStore()
+    with _client(store, "known", _echo) as client:
         thread_id = client.post("/threads").json()["thread_id"]
         response = client.post(
             f"/threads/{thread_id}/runs",
-            json={"assistant_id": "ghost", "input": {"messages": []}},
+            json={
+                "assistant_id": "ghost",
+                "input": {"messages": [{"role": "user", "content": "/data/cv.pdf"}]},
+            },
         )
         assert response.status_code == 404
         assert "known" in response.json()["detail"]
+        thread = client.get(f"/threads/{thread_id}").json()
+        assert thread["messages"] == []
+        assert store.runs == {}
 
 
 def test_cancel_marks_and_interrupts() -> None:
     store = InMemoryStore()
-    with _client(store, {"slow": _hang}) as client:
+    with _client(store, "slow", _hang) as client:
         thread_id = client.post("/threads").json()["thread_id"]
         run = client.post(
             f"/threads/{thread_id}/runs",
@@ -182,8 +188,24 @@ def test_cancel_marks_and_interrupts() -> None:
         assert cancelled["status"] == "cancelled"
 
 
+def test_cancel_terminal_run_is_a_noop() -> None:
+    store = InMemoryStore()
+    with _client(store, "resume.pdf_parse", _echo) as client:
+        thread_id = client.post("/threads").json()["thread_id"]
+        run = client.post(
+            f"/threads/{thread_id}/runs",
+            json={
+                "assistant_id": "resume.pdf_parse",
+                "input": {"messages": [{"role": "user", "content": "go"}]},
+            },
+        ).json()
+        _wait_for_status(client, thread_id, run["run_id"], "success")
+        cancelled = client.post(f"/threads/{thread_id}/runs/{run['run_id']}/cancel").json()
+        assert cancelled["status"] == "success"
+
+
 def test_api_key_required_when_configured() -> None:
-    with _client(InMemoryStore(), {"x": _echo}, api_key="secret") as client:
+    with _client(InMemoryStore(), "x", _echo, api_key="secret") as client:
         assert client.post("/threads").status_code == 401
         client.headers["Authorization"] = "Bearer secret"
         assert client.post("/threads").status_code == 200
@@ -209,86 +231,68 @@ def test_extract_user_payload_shapes() -> None:
     assert parts == {"file_path": "/data/x.pdf"}
 
 
-def _stub_business(
-    name: str,
-    *,
-    subagents: tuple = (),
-    handlers: dict[str, Any] | None = None,
-):
-    from compony_agents.subagents.business import Business
+def test_registered_servers_cover_declared_async_subagents() -> None:
+    from compony_agents.protocol_server.servers import SERVERS, get_server
+    from compony_agents.subagents.resume.business import ResumeBusiness
 
-    class StubBusiness(Business):
-        pass
-
-    StubBusiness.name = name
-    StubBusiness.description = f"{name} business."
-    StubBusiness.subagents = subagents
-    StubBusiness.task_handlers = lambda self, model, checkpointer: dict(handlers or {})
-    return StubBusiness()
+    declared = {entry["graph_id"] for entry in ResumeBusiness().async_subagents}
+    assert declared <= set(SERVERS)
+    server = get_server("resume.pdf_parse")
+    assert server.graph_id == "resume.pdf_parse"
+    assert callable(server.build_handler)
 
 
-def test_handler_registry_merges_several_businesses() -> None:
-    """One carrier instance hosting many businesses (multi-tenant deployment)."""
-    from compony_agents.protocol_server.server import build_handler_registry
-    from compony_agents.subagents.spec import SubagentSpec
+def test_unknown_protocol_server_graph_id_is_rejected() -> None:
+    from compony_agents.protocol_server.servers import get_server
 
-    def business(name: str, graph: str):
-        return _stub_business(
-            name,
-            subagents=(
-                SubagentSpec(
-                    name=graph,
-                    description=f"{name} {graph}.",
-                    background=True,
-                ),
-            ),
-            handlers={f"{name}.{graph}": lambda *a: None},
-        )
+    with pytest.raises(LookupError, match="Unknown protocol server graph_id"):
+        get_server("ghost.graph")
 
-    registry = build_handler_registry(
-        [business("resume", "parse"), business("talent", "parse")],
-        lambda item: item.task_handlers(None, None),
+
+def test_resume_pdf_parse_server_builds_graph_and_runs_handler(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from types import SimpleNamespace
+
+    import compony_agents.protocol_server.servers.resume_pdf_parse as server_module
+    from compony_agents.protocol_server.servers import get_server
+    from compony_agents.protocol_server.servers.resume_pdf_parse import ResumePdfParseServer
+
+    calls: dict[str, Any] = {}
+
+    class FakeGraph:
+        async def ainvoke(self, state: dict[str, Any], config: dict[str, Any]) -> dict[str, Any]:
+            calls["invoke"] = (state, config)
+            return {"stored": True}
+
+    def fake_create_graph(**kwargs: Any) -> FakeGraph:
+        calls["graph_kwargs"] = kwargs
+        return FakeGraph()
+
+    class FakeBusinessConfig:
+        def get_path(self, key: str) -> Any:
+            return f"/var/lib/{key}"
+
+    monkeypatch.setattr(server_module, "create_resume_parser_graph", fake_create_graph)
+    settings = SimpleNamespace(business=lambda _biz: FakeBusinessConfig())
+    server = get_server("resume.pdf_parse")
+    assert isinstance(server.create_handler.__self__, ResumePdfParseServer)
+
+    model = object()
+    handler = server.build_handler(model, None, settings)  # type: ignore[arg-type]
+
+    result = asyncio.run(handler({"file_path": "/resumes/cv.pdf"}, "thread-1"))
+
+    assert result == {"stored": True}
+    assert calls["graph_kwargs"] == {
+        "model": model,
+        "checkpointer": None,
+        "allowed_file_root": "/var/lib/file_dir",
+    }
+    assert calls["invoke"] == (
+        {"file_path": "/resumes/cv.pdf"},
+        {"configurable": {"thread_id": "thread-1"}},
     )
 
-    # Namespaced ids keep the two same-named workflows apart in one registry.
-    assert sorted(registry) == ["resume.parse", "talent.parse"]
-
-
-def test_handler_registry_rejects_an_unnamespaced_collision() -> None:
-    from compony_agents.protocol_server.server import build_handler_registry
-
-    legacy = [
-        _stub_business("resume", handlers={"parse": lambda *a: None}),
-        _stub_business("talent", handlers={"parse": lambda *a: None}),
-    ]
-
-    # Businesses predating the spec layer can still collide; that must be a startup
-    # error, not one business silently shadowing another's runs.
-    with pytest.raises(RuntimeError, match="claimed by two hosted businesses"):
-        build_handler_registry(legacy, lambda item: item.task_handlers(None, None))
-
-
-def test_handler_registry_requires_declared_backgrounds_to_be_hosted() -> None:
-    from compony_agents.protocol_server.server import build_handler_registry
-    from compony_agents.subagents.spec import SubagentSpec
-
-    business = _stub_business(
-        "talent",
-        subagents=(SubagentSpec(name="scan", description="Scans.", background=True),),
-    )
-
-    with pytest.raises(RuntimeError, match="declared but not provided: talent.scan"):
-        build_handler_registry([business], lambda item: item.task_handlers(None, None))
-
-
-def test_handler_registry_rejects_synchronous_businesses() -> None:
-    from compony_agents.protocol_server.server import build_handler_registry
-    from compony_agents.subagents.spec import SubagentSpec
-
-    business = _stub_business(
-        "talent",
-        subagents=(SubagentSpec(name="scan", description="Scans.", mode="workflow"),),
-    )
-
-    with pytest.raises(RuntimeError, match="cannot host synchronous business"):
-        build_handler_registry([business], lambda item: item.task_handlers(None, None))
+    with pytest.raises(ValueError, match="requires a file_path"):
+        asyncio.run(handler({}, "thread-2"))

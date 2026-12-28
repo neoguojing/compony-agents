@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "compony-agents"
 version = "0.1.0"
-description = "Enterprise multi-domain agent platform built with LangGraph and DeepAgents"
+description = "Enterprise multi-business agent platform built with LangGraph and DeepAgents"
 readme = "README.md"
 requires-python = ">=3.12"
 license = "MIT"
@@ -41,7 +41,6 @@ artifacts = ["src/compony_agents/subagents/**/*.md"]
 
 [tool.hatch.build.targets.sdist]
 artifacts = [
-    "src/compony_agents/config/**",
     "src/compony_agents/subagents/**/*.md",
 ]
 

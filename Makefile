@@ -2,6 +2,7 @@
 
 UV ?= uv
 PYTHON ?= 3.12
+GRAPH_ID ?= resume.pdf_parse
 
 help:
 	@printf "%s\n" "install           Install project and development dependencies" \
@@ -18,7 +19,7 @@ help:
 		"docker-build-litellm Build the LiteLLM image" \
 		"run               Start the local API server" \
 		"run-resume-mcp    Start the resume business MCP server (standalone)" \
-		"run-protocol-server Start an async business Agent Protocol server (PROTOCOL_BUSINESSES)" \
+		"run-protocol-server Start one async subagent Agent Protocol server (GRAPH_ID=<graph_id>)" \
 		"up / down         Start / stop Docker Compose services" \
 		"logs              Follow Docker Compose logs" \
 		"clean             Remove build and test artifacts" \
@@ -73,7 +74,7 @@ run-resume-mcp: venv
 	$(UV) run --locked --extra dev python -m compony_agents.subagents.resume.mcp.server
 
 run-protocol-server: venv
-	$(UV) run --locked --extra dev python -m compony_agents.protocol_server
+	$(UV) run --locked --extra dev python -m compony_agents.protocol_server $(GRAPH_ID)
 
 up:
 	docker compose up --build

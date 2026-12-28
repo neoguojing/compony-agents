@@ -4,7 +4,7 @@
 
 ## 环境准备
 
-需要 Python 3.11+、[uv](https://docs.astral.sh/uv/)；Docker Engine 和 Compose v2 用于运行项目 LiteLLM 或全栈服务。模型请求还需要可访问的 Ollama/vLLM，或已配置凭据的云端 provider。
+需要 Python 3.12+、[uv](https://docs.astral.sh/uv/)；Docker Engine 和 Compose v2 用于运行项目 LiteLLM 或全栈服务。模型请求还需要可访问的 Ollama/vLLM，或已配置凭据的云端 provider。
 
 ```bash
 cp .env.example .env
@@ -21,12 +21,11 @@ Makefile 使用 uv 管理仓库根目录下的 `.venv`。`make install` 会同�
 | --- | --- |
 | `OPENAI_MODEL`、`OPENAI_BASE_URL`、`LITELLM_MASTER_KEY` | 模型路由名、LiteLLM endpoint 和应用访问 LiteLLM 的 key；本机 Python 默认连接 `localhost:4000`。 |
 | `OLLAMA_API_BASE`、`VLLM_API_BASE`、`*_API_KEY` | LiteLLM 的模型 provider 地址和可选云端凭据；容器访问宿主机服务默认使用 `host.docker.internal`。 |
-| `ENABLED_SUBAGENTS`、`AGUI_AGENT_DOMAIN` | 启用的业务 id（`subagents/<biz>`，逗号分隔，`*` 全启）；`AGUI_AGENT_DOMAIN` 只为同步业务设置主 Agent 优先提示，不启用业务，也不能选择异步-only 业务。 |
+| `ENABLED_SUBAGENTS` | 启用的业务 id（`subagents/<biz>`，逗号分隔，`*` 全启）。 |
 | `AGUI_API_KEY`、`AGUI_ALLOWED_ORIGINS` | 可选 API Bearer token 和浏览器 CORS origin。 |
-| `AGENT_CONFIG_DIR` | 本机运行时的可选覆盖：业务目录（默认包内 `subagents/`）；MCP 连接声明在业务代码内，无配置文件。 |
-| `DATABASE_URL`、`RESUME_DATABASE_URL`、`POSTGRES_USER`、`POSTGRES_PASSWORD` | 分别连接 `agent_platform`（Agent checkpoint/store/后台队列）和 `resumes`（简历 MCP 业务数据）；用户名默认 `admin`，本地开发密码默认 `123456`。本机默认使用 `localhost:5432`；Compose 使用内部 `postgres` 服务地址。 |
+| `DATABASE_URL`、`RESUME_DATABASE_URL`、`POSTGRES_USER`、`POSTGRES_PASSWORD` | 分别连接 `agent_platform`（LangGraph checkpoint/Store、Agent Protocol threads/runs）和 `resumes`（简历 MCP 业务数据）；用户名默认 `admin`，本地开发密码默认 `123456`。本机默认使用 `localhost:5432`；Compose 使用内部 `postgres` 服务地址。 |
 | `RESUME_MCP_URL`、`RESUME_FILE_DIR`、`RESUME_HOST_FILE_DIR` | MCP endpoint、本机简历允许读取的目录和 Compose 宿主机 PDF 目录；Compose 使用内部 MCP endpoint 和只读文件挂载。 |
-| `AGENT_MEMORY_DIR`、`PROTOCOL_*`、`AGENT_PROTOCOL_URL`、`PROTOCOL_SHARED_URL`、`<BIZ>_PROTOCOL_URL`、`<BIZ>_MCP_*` | 本机 memory 资源目录；Agent Protocol 实例由 `PROTOCOL_BUSINESSES` 选择一个或多个异步业务，Supervisor 按 `<BIZ>_PROTOCOL_URL > PROTOCOL_SHARED_URL > AGENT_PROTOCOL_URL`解析协议地址；各业务 MCP 服务自己的 host/port/DSN。 |
+| `PROTOCOL_*`、`AGENT_PROTOCOL_URL`、`<BIZ>_PROTOCOL_URL`、`<BIZ>_MCP_*` | 每个 Agent Protocol 实例通过 CLI 参数或 `PROTOCOL_GRAPH_ID` 托管一个异步 subagent graph_id；Supervisor 按 `<BIZ>_PROTOCOL_URL > AGENT_PROTOCOL_URL` 解析协议地址；各业务 MCP 服务自己的 host/port/DSN。 |
 | `AGENT_RECURSION_LIMIT` | LangGraph 递归预算（嵌套子图共享）。 |
 | `APP_PORT`、`LITELLM_PORT` | Compose 映射到宿主机的 API/LiteLLM 端口，默认 `8000`/`4000`。 |
 
@@ -34,7 +33,7 @@ Makefile 使用 uv 管理仓库根目录下的 `.venv`。`make install` 会同�
 
 ## 本机运行 API
 
-本机源码运行需要 PostgreSQL 和 LiteLLM。示例配置使用 `localhost:5432`；Compose 内的 PostgreSQL 不向宿主机发布端口，因此用一个 loopback-only 容器提供本机数据库：
+本机源码运行需要 PostgreSQL 和 LiteLLM。Compose 的 PostgreSQL 端口只绑定宿主机 `127.0.0.1:5432`；如果不想启动全栈 Compose，可按下例单独启动一个 loopback-only 容器提供本机数据库：
 
 ```bash
 docker run --name compony-agents-dev-postgres -d \
@@ -70,7 +69,7 @@ docker exec compony-agents-dev-postgres \
 
 若使用旧版 Compose volume，将命令中的 `docker exec compony-agents-dev-postgres` 替换为 `docker compose exec postgres`。只在确认 `agent_platform` 尚不存在时创建；自定义过用户名的数据库需替换为实际账号。若要保留旧版写入 `resumes` 的 checkpoint、Store 或任务数据，还需另行迁移这些平台表；简历记录仍留在 `resumes`。示例容器使用 loopback 端口和本地开发密码；不要将此密码用于共享或部署环境。容器停止/启动可使用 `docker stop compony-agents-dev-postgres` / `docker start compony-agents-dev-postgres`。
 
-服务地址为 `http://localhost:8000`；另开终端检查服务和模块发现：
+服务地址为 `http://localhost:8000`；另开终端检查服务和业务发现：
 
 ```bash
 curl -fsS http://localhost:8000/healthz
@@ -81,7 +80,7 @@ curl -fsS http://localhost:8000/agents
 
 ## 全栈简历流程
 
-全栈 Compose 启动 Agent API（app）、每业务独立的 MCP 服务（如 resume-mcp）、每业务一个的 Agent Protocol server（agent-server）、PostgreSQL 和 LiteLLM。首次创建 PostgreSQL volume 时，初始化脚本会创建 `agent_platform`；`POSTGRES_DB`（默认 `resumes`）承载简历业务数据。两个库使用同一 PostgreSQL 实例和凭据。旧版 Compose volume 不会自动执行初始化脚本，启动 app 前按本节前述说明补建 `agent_platform`；原有平台表不会自动迁移。`POSTGRES_PASSWORD` 默认是仅供本地开发的 `123456`；共享或部署环境必须设置强密码。默认简历输入目录是 `./data/resumes`，通过 `RESUME_HOST_FILE_DIR` 可更换。把 PDF 放入该目录后，Agent/Worker 仅以只读方式访问。
+全栈 Compose 启动 Agent API（app）、每业务独立的 MCP 服务（如 resume-mcp）、每个 async subagent 一个的 Agent Protocol server（agent-server）、PostgreSQL 和 LiteLLM。首次创建 PostgreSQL volume 时，初始化脚本会创建 `agent_platform`；`POSTGRES_DB`（默认 `resumes`）承载简历业务数据。两个库使用同一 PostgreSQL 实例和凭据。旧版 Compose volume 不会自动执行初始化脚本，启动 app 前按本节前述说明补建 `agent_platform`；原有平台表不会自动迁移。`POSTGRES_PASSWORD` 默认是仅供本地开发的 `123456`；共享或部署环境必须设置强密码。默认简历输入目录是 `./data/resumes`，通过 `RESUME_HOST_FILE_DIR` 可更换。把 PDF 放入该目录后，app 与协议服务器仅以只读方式挂载访问。
 
 ```bash
 docker compose config --quiet
@@ -121,7 +120,19 @@ docker compose logs -f app resume-mcp agent-server litellm
 docker compose down
 ```
 
-`docker compose down` 保留数据库和 memory volumes。`docker compose down -v` 会删除持久化数据，仅在确定需要清空本地数据时使用。Compose 的 PostgreSQL 不向宿主机发布端口。
+`docker compose down` 保留数据库 volume。`docker compose down -v` 会删除持久化数据，仅在确定需要清空本地数据时使用。Compose 的 PostgreSQL 只绑定宿主机 `127.0.0.1:5432`，不对外网开放。
+
+### 调试主 Agent prompt
+
+`main_agent.create_main_graph` 默认在所有自定义 middleware 之后追加
+`LoggingMiddleware`（`src/compony_agents/middleware.py`），输出到标准输出（容器 `docker compose logs app`）：
+
+- `before_model` / `abefore_model`：模型调用前打印消息数量与当前消息内容；
+- `wrap_model_call` / `awrap_model_call`：打印实际发送给模型的完整 prompt（system prompt + messages + 工具名）；
+- `after_model` / `aafter_model`：打印模型返回的消息内容与 `tool_calls`。
+
+`LoggingMiddleware(max_content_chars=2000)` 可截断超长内容；该 middleware 仅用于调试，生产环境可按需移除。
+`create_main_graph(middleware=[...])` 传入的自定义 middleware 仍会保留。
 
 ## 测试与构建
 
@@ -152,4 +163,4 @@ make run-resume-mcp
 make run-protocol-server
 ```
 
-业务 MCP（如 `resume-mcp`）需要自己的库变量（如 `RESUME_DATABASE_URL`）；`agent-server`（`PROTOCOL_BUSINESSES` 选择异步业务，可逗号分隔或 `*` 选择全部异步业务）需要 `DATABASE_URL` 并依赖 LiteLLM/MCP endpoint。两个进程都不是本机 API 快速启动的必需项。
+业务 MCP（如 `resume-mcp`）需要自己的库变量（如 `RESUME_DATABASE_URL`）；`agent-server`（`PROTOCOL_GRAPH_ID` 或 CLI 参数 `make run-protocol-server GRAPH_ID=<graph_id>` 指定唯一 graph_id，每个 async subagent 一个进程）需要 `DATABASE_URL` 并依赖 LiteLLM/MCP endpoint。两个进程都不是本机 API 快速启动的必需项。

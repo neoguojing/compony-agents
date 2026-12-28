@@ -4,7 +4,7 @@ from ag_ui_langgraph import add_langgraph_fastapi_endpoint
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from compony_agents.agents.main_agent import create_agui_agent
+from compony_agents.main_agent import create_agui_agent
 from compony_agents.settings import get_settings
 
 

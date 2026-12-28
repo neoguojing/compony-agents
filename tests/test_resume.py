@@ -6,10 +6,10 @@ from uuid import uuid4
 
 import pytest
 from fastmcp import FastMCP
+from langchain.mcp import MCPAdapter as RealMCPAdapter
 from pydantic import ValidationError
 
-from compony_agents.agents.mcp import extract_mcp_tools
-from compony_agents.subagents.resume import mcp_repository
+from compony_agents.subagents.resume import parser as parser_module
 from compony_agents.subagents.resume.mcp import server as resume_mcp_server
 from compony_agents.subagents.resume.mcp.server import mcp as resume_mcp
 from compony_agents.subagents.resume.mcp.store import PostgresResumeStore
@@ -185,11 +185,22 @@ async def test_resume_parser_persists_valid_resume_through_mcp(
     connections: list[dict[str, Any]] = []
     server = _parser_mcp_server(mcp_calls)
 
-    async def fake_load(connection: dict[str, Any], allowed_tools: list[str]) -> list:
-        connections.append(connection)
-        return await extract_mcp_tools(server, allowed_tools)
+    class CapturingAdapter:
+        def __init__(self, target: dict[str, Any]):
+            connections.append(target)
+            self._adapter = RealMCPAdapter(server)
 
-    monkeypatch.setattr(mcp_repository, "load_mcp_tools", fake_load)
+        async def __aenter__(self):
+            await self._adapter.__aenter__()
+            return self
+
+        async def __aexit__(self, *exc_info: object):
+            return await self._adapter.__aexit__(*exc_info)
+
+        async def list_tools(self):
+            return await self._adapter.list_tools()
+
+    monkeypatch.setattr(parser_module, "MCPAdapter", CapturingAdapter)
     graph = create_resume_parser_graph(
         model=_Model(_resume()),  # type: ignore[arg-type]
         mcp_url="http://resume-mcp.test/mcp",
@@ -224,10 +235,11 @@ async def test_resume_parser_sends_invalid_contact_data_to_review(
     pdf_path = tmp_path / "no-contact.pdf"
     pdf_path.write_bytes(b"%PDF-1.7\n")
 
-    async def unexpected_load(_connection: dict[str, Any], _allowed_tools: list[str]) -> list:
-        pytest.fail("Invalid resumes must not call the MCP persistence service.")
+    class UnexpectedAdapter:
+        def __init__(self, target: dict[str, Any]) -> None:
+            pytest.fail("Invalid resumes must not call the MCP persistence service.")
 
-    monkeypatch.setattr(mcp_repository, "load_mcp_tools", unexpected_load)
+    monkeypatch.setattr(parser_module, "MCPAdapter", UnexpectedAdapter)
     graph = create_resume_parser_graph(
         model=_Model(_resume(email=None, phone=None)),  # type: ignore[arg-type]
         mcp_url="http://resume-mcp.test/mcp",

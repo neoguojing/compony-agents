@@ -1,4 +1,4 @@
-"""Minimal self-hosted Agent Protocol server (FastAPI).
+"""Minimal self-hosted Agent Protocol server for one async subagent graph.
 
 Implements exactly the endpoints the LangGraph SDK drives from
 ``AsyncSubAgentMiddleware``:
@@ -10,29 +10,23 @@ Implements exactly the endpoints the LangGraph SDK drives from
     GET  /threads/{thread_id}
     POST /threads/{thread_id}/runs/{run_id}/cancel
 
-Business dispatch: each run carries ``assistant_id`` (namespaced
-``<biz>.<workflow>``); the registry maps it to a graph handler
-``async (payload, thread_id) -> result``. One instance serves the businesses
-selected by ``PROTOCOL_BUSINESSES`` (async business ids or ``*``) — isolated per
-business or multi-tenant — and its handlers serve async-only registrations.
+Each async subagent gets its own protocol server instance/app bound to one
+``graph_id`` (the Agent Protocol ``assistant_id``) and its run handler.
 """
 
 import asyncio
 import json
+import sys
 import uuid
-from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Sequence
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
 from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 
-from compony_agents.protocol_server.store import ProtocolStore
-from compony_agents.subagents.business import Business
+from compony_agents.protocol_server.store import ACTIVE_RUN_STATUSES, ProtocolStore
 
 RunHandler = Callable[[dict[str, Any], str], Awaitable[Any]]
-# run_id -> executor task, enabling true cancellation (upstream example only
-# flips the stored status while the coroutine keeps running).
-_RUN_TASKS: dict[str, asyncio.Task[Any]] = {}
 
 
 def extract_user_payload(body: Mapping[str, Any]) -> tuple[str, dict[str, Any]]:
@@ -65,30 +59,29 @@ def _assistant_content(result: Any) -> str:
     return json.dumps(result, ensure_ascii=False, default=str)
 
 
-def _cancel_task(run_id: str) -> None:
-    task = _RUN_TASKS.get(run_id)
-    if task is not None and not task.done():
-        task.cancel()
-
-
 def create_app(
     store: ProtocolStore,
-    registry: dict[str, RunHandler],
+    assistant_id: str,
+    handler: RunHandler,
     *,
     api_key: str = "",
     lifespan: Callable[[FastAPI], AsyncGenerator[None]] | None = None,
 ) -> FastAPI:
-    """Build the protocol app. ``registry`` is mutable: production wiring
-    populates it inside the lifespan once model/checkpointer resources exist."""
+    """Build the protocol app for one async subagent (``assistant_id`` + handler)."""
+    # run_id -> executor task; kept per app so each server owns its own runs and
+    # cancel actually interrupts the running coroutine.
+    run_tasks: dict[str, asyncio.Task[Any]] = {}
+
+    def cancel_task(run_id: str) -> None:
+        task = run_tasks.get(run_id)
+        if task is not None and not task.done():
+            task.cancel()
 
     def authorize(request: Request) -> None:
         if api_key and request.headers.get("authorization", "") != f"Bearer {api_key}":
             raise HTTPException(status_code=401, detail="Invalid bearer token")
 
-    async def _execute_run(
-        run_id: str, thread_id: str, assistant_id: str, payload: dict[str, Any]
-    ) -> None:
-        handler = registry[assistant_id]
+    async def _execute_run(run_id: str, thread_id: str, payload: dict[str, Any]) -> None:
         await store.update_run(run_id, "running")
         try:
             result = await handler(payload, thread_id)
@@ -125,29 +118,27 @@ def create_app(
         if await store.get_thread(thread_id) is None:
             raise HTTPException(status_code=404, detail="Thread not found")
         body = await request.json()
-        if body.get("multitask_strategy") == "interrupt":
-            for cancelled_run_id in await store.cancel_active_runs(thread_id):
-                _cancel_task(cancelled_run_id)
+        requested = body.get("assistant_id") or ""
+        if requested != assistant_id:
+            raise HTTPException(
+                status_code=404,
+                detail=(f"Unknown assistant_id {requested!r}. This server hosts {assistant_id!r}."),
+            )
 
         text, payload = extract_user_payload(body)
+        if body.get("multitask_strategy") == "interrupt":
+            for cancelled_run_id in await store.cancel_active_runs(thread_id):
+                cancel_task(cancelled_run_id)
         if text:
             await store.append_thread_message(thread_id, "user", text)
 
-        assistant_id = body.get("assistant_id") or ""
-        if assistant_id not in registry:
-            known = ", ".join(sorted(registry)) or "(none)"
-            raise HTTPException(
-                status_code=404,
-                detail=f"Unknown assistant_id {assistant_id!r}. Registered: {known}",
-            )
-
         run = await store.create_run(str(uuid.uuid4()), thread_id, assistant_id)
         task = asyncio.create_task(
-            _execute_run(run["run_id"], thread_id, assistant_id, payload),
+            _execute_run(run["run_id"], thread_id, payload),
             name=f"protocol-run-{run['run_id']}",
         )
-        _RUN_TASKS[run["run_id"]] = task
-        task.add_done_callback(lambda _t, rid=run["run_id"]: _RUN_TASKS.pop(rid, None))
+        run_tasks[run["run_id"]] = task
+        task.add_done_callback(lambda _t, rid=run["run_id"]: run_tasks.pop(rid, None))
         return run
 
     @app.get("/threads/{thread_id}/runs/{run_id}", dependencies=[Depends(authorize)])
@@ -169,95 +160,80 @@ def create_app(
         run = await store.get_run(run_id)
         if run is None or run["thread_id"] != thread_id:
             raise HTTPException(status_code=404, detail="Run not found")
-        _cancel_task(run_id)
+        if run["status"] not in ACTIVE_RUN_STATUSES:
+            return run
+        cancel_task(run_id)
         updated = await store.update_run(run_id, "cancelled")
         return updated or {**run, "status": "cancelled"}
 
     return app
 
 
-def build_handler_registry(
-    businesses: Sequence[Business],
-    handlers_for: Callable[[Business], Mapping[str, RunHandler]],
-) -> dict[str, RunHandler]:
-    """Merge hosted businesses into one assistant registry, rejecting any drift.
-
-    One instance may host several businesses, so two things must hold before the first
-    run: each business serves exactly the background graph ids it declares
-    (``business.validate_task_handlers``), and no assistant id is claimed twice. Both are
-    startup errors here rather than a mid-run ``Unknown assistant`` for the user.
-    """
-    registry: dict[str, RunHandler] = {}
-    for business in businesses:
-        business.validate()
-        if business.subagent_specs and not business.is_async:
-            raise RuntimeError(
-                f"Agent Protocol server cannot host synchronous business {business.name!r}."
-            )
-        handlers = dict(handlers_for(business))
-        business.validate_task_handlers(handlers)
-        for graph_id, handler in handlers.items():
-            if graph_id in registry:
-                raise RuntimeError(
-                    f"assistant_id {graph_id!r} is claimed by two hosted businesses; "
-                    f"graph ids must be namespaced '<biz>.<workflow>'."
-                )
-            registry[graph_id] = handler
-    return registry
-
-
-def build_production_app() -> FastAPI:
-    """Protocol server instance hosting one or more async businesses."""
-    from langchain_openai import ChatOpenAI
-
+def build_server_app(graph_id: str, *, settings: Any | None = None) -> FastAPI:
+    """Build an independent protocol server app for one async subagent graph."""
+    from compony_agents.model import create_chat_model
     from compony_agents.persistence import get_postgres_resources
+    from compony_agents.protocol_server.servers import get_server
     from compony_agents.settings import get_settings
-    from compony_agents.subagents.registry import protocol_businesses
 
-    settings = get_settings()
+    settings = settings or get_settings()
+    server = get_server(graph_id)
     if not settings.database_url:
         raise RuntimeError("The protocol server requires DATABASE_URL (platform database).")
-    businesses = protocol_businesses(settings)
     resources = get_postgres_resources(settings.database_url)
     store = ProtocolStore(resources.async_pool)
-    registry: dict[str, RunHandler] = {}
+    handlers: dict[str, RunHandler] = {}
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
-        resources.setup()
-        await resources.setup_async()
-        await store.setup()
-        chat_kwargs: dict[str, object] = {}
-        if getattr(settings, "model_disable_thinking", True):
-            chat_kwargs["extra_body"] = {"think": False}
-        model = ChatOpenAI(
-            model=settings.openai_model,
-            api_key=settings.litellm_master_key,
-            base_url=settings.openai_base_url,
-            **chat_kwargs,
-        )
-        registry.update(
-            build_handler_registry(
-                businesses,
-                lambda business: business.task_handlers(model, resources.checkpointer),
-            )
-        )
         try:
+            resources.setup()
+            await resources.setup_async()
+            await store.setup()
+            model = create_chat_model(settings)
+            handlers["run"] = server.build_handler(model, resources.checkpointer, settings)
             yield
         finally:
             await resources.aclose()
 
-    return create_app(store, registry, api_key=settings.protocol_api_key, lifespan=lifespan)
+    async def dispatch(payload: dict[str, Any], task_id: str) -> Any:
+        try:
+            run_handler = handlers["run"]
+        except KeyError:
+            raise RuntimeError("Protocol server handler is not initialized.") from None
+        return await run_handler(payload, task_id)
+
+    return create_app(
+        store,
+        graph_id,
+        dispatch,
+        api_key=settings.protocol_api_key,
+        lifespan=lifespan,
+    )
 
 
-def main() -> None:
+def build_production_app(graph_id: str | None = None) -> FastAPI:
+    """Protocol server app for one async subagent graph (``graph_id``)."""
+    from compony_agents.settings import get_settings
+
+    settings = get_settings()
+    selected = graph_id or settings.protocol_graph_id
+    if not selected:
+        raise RuntimeError(
+            "An async subagent graph id is required (CLI argument or PROTOCOL_GRAPH_ID)."
+        )
+    return build_server_app(selected, settings=settings)
+
+
+def main(graph_id: str | None = None) -> None:
     import uvicorn
 
     from compony_agents.settings import get_settings
 
     settings = get_settings()
+    selected = graph_id or (sys.argv[1] if len(sys.argv) > 1 else None)
     uvicorn.run(
-        build_production_app(),
+        build_production_app(selected),
         host=settings.protocol_server_host,
         port=settings.protocol_server_port,
     )

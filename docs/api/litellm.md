@@ -10,7 +10,7 @@
 
 | 路径 | 协议 | 用途 |
 | --- | --- | --- |
-| `/v1/chat/completions` 等 | OpenAI 兼容 | Supervisor、领域 Agent 与 PDF workflow（app/agent-server 进程）的模型调用入口（`OPENAI_BASE_URL` 指向 `/v1`） |
+| `/v1/chat/completions` 等 | OpenAI 兼容 | Supervisor、业务 subagent 与 PDF workflow（app/agent-server 进程）的模型调用入口（`OPENAI_BASE_URL` 指向 `/v1`） |
 | `/resume_mcp/mcp` | MCP Streamable HTTP | 代理到 `http://resume-mcp:8002/mcp`（`mcp_servers.resume_mcp`，每业务一条上游），app/agent-server 经此访问简历工具 |
 | `/health/liveliness` | HTTP | Compose healthcheck 使用 |
 

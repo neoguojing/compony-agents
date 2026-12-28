@@ -9,7 +9,7 @@
 | **标准路径（经 LiteLLM 代理）** | 本机 `http://localhost:4000/resume_mcp/mcp`；Compose `http://litellm:4000/resume_mcp/mcp` | header `x-litellm-api-key: Bearer <LITELLM_MASTER_KEY>` |
 | 直连服务（仅内网调试） | `http://resume-mcp:8002/mcp` | 无——依赖网络隔离（仅 `mcp-private`/`resume-db` 网络可达，不发布宿主机端口） |
 
-- Transport：Streamable HTTP。URL/header 声明均在代码侧：`business.mcp_connection()` 返回 `MCPConfig`（值取 `RESUME_MCP_URL` 等类型化 settings）；客户端统一由 `langchain.mcp.MCPAdapter` 发现并调用 MCP 工具；PDF workflow 的 `MCPResumeRepository` 同样经 `MCPAdapter` 访问。
+- Transport：Streamable HTTP。URL 取 `RESUME_MCP_URL` 等业务命名空间配置；客户端由 `langchain.mcp.MCPAdapter` 发现并调用 MCP 工具；PDF workflow 的 `MCPResumeRepository`（parser.py 内）经 `MCPAdapter` 访问。
 - 独立运行（调试）：`python -m compony_agents.subagents.resume.mcp.server`，监听 `RESUME_MCP_HOST`/`RESUME_MCP_PORT`。
 
 ## 工具清单
@@ -24,7 +24,7 @@
 | `update_resume` | `resume_id: str`, `updates: ResumeUpdate` | `ResumeRecord` | 局部更新（只改显式提供的字段） |
 | `delete_resume` | `resume_id: str` | `{"id","status":"deleted"}` | 永久删除 |
 
-## Schema（`domains/resume/models.py`）
+## Schema（`subagents/resume/models.py`）
 
 `ResumeCreate`（`extra="forbid"`，多余字段直接报错）：
 
@@ -44,7 +44,29 @@
 `ResumeUpdate`：同字段但全部可选；`full_name` 不允许显式传 null。
 `ResumeRecord` = `ResumeCreate` + `id` / `created_at` / `updated_at`。
 
+## 冒烟测试
+
+使用 `scripts/smoke_mcp.py`（经 `langchain.mcp.MCPAdapter` 连接，默认走 LiteLLM 代理）：
+
+```bash
+# 只列工具：验证 MCP 服务、代理与鉴权
+uv run python scripts/smoke_mcp.py \
+  --url http://localhost:4000/resume_mcp/mcp \
+  --api-key "${LITELLM_MASTER_KEY}"
+
+# 调用 search_resumes（只读查询；空 query 返回最近记录）
+uv run python scripts/smoke_mcp.py \
+  --url http://localhost:4000/resume_mcp/mcp \
+  --api-key "${LITELLM_MASTER_KEY}" \
+  --tool search_resumes --args '{"query": "", "limit": 5}'
+
+# 完整 CRUD 生命周期脚本：create → get → search → update → delete（自动清理临时候选人）
+uv run python scripts/smoke_resume_mcp.py \
+  --url http://localhost:4000/resume_mcp/mcp \
+  --api-key "${LITELLM_MASTER_KEY}"
+```
+
 ## 边界
 
-- 简历业务表 `resumes` 只有本服务读写（`PostgresResumeStore`，DSN=`RESUME_DATABASE_URL`）；Agent/worker 一律经 MCP 工具边界访问。
-- 领域侧工具暴露受业务类 `ResumeBusiness.mcp_tools` allowlist 控制（当前放行全部五个工具）。
+- 简历业务表 `resumes` 只有本服务读写（`PostgresResumeStore`，DSN=`RESUME_DATABASE_URL`）；API / 协议服务器等 Agent 进程一律经 MCP 工具边界访问。
+- MCP 服务端独立于业务类，客户端仅按需使用 `create_resume` 等工具。

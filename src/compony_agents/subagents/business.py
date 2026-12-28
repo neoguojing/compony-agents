@@ -1,148 +1,205 @@
 """Object-oriented contract for a business module.
 
-A business is a self-contained class: it declares who it is (``name``,
-``description``), what capabilities it exposes (``subagents``), what tools/MCP
-surface it owns, and how those capabilities are built and executed. The platform
-consumes business *instances*, never module-level globals, so adding a business
-means subclassing :class:`Business` and registering one instance.
+A business constructs its capabilities into deepagents subagent arrays using the
+native deepagents typed dictionaries unchanged:
+
+* :attr:`Business.subagents` — ``SubAgent`` fields: ``name``, ``description``,
+  ``system_prompt``, ``mode`` (``"isolated" | "fork"``), ``tools``, ``model``,
+  ``middleware``, ``interrupt_on``, ``skills``, ``response_format``,
+  ``permissions``; or ``CompiledSubAgent`` fields: ``name``, ``description``,
+  ``runnable``, ``mode``. Override :meth:`create_subagents` when compiled graphs
+  need ``model`` / ``checkpointer`` at assembly time.
+* :attr:`Business.async_subagents` — ``AsyncSubAgent`` fields: ``name``,
+  ``description``, ``graph_id``, ``url``, ``headers``, ``mode``,
+  ``update_strategy``, ``webhook``, ``notify_parent``. Returned unchanged by
+  :meth:`create_async_subagents`; platform assembly resolves protocol transport.
+
+The platform consumes business *instances*, never module-level globals, so adding
+a business means subclassing :class:`Business` and registering one instance.
 """
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Mapping, Sequence
-from typing import Any, ClassVar
+from collections.abc import Callable, Sequence
+from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
-from deepagents import AsyncSubAgent, CompiledSubAgent
+from deepagents import AsyncSubAgent, CompiledSubAgent, SubAgent
 from langchain_core.language_models import BaseChatModel
 from langgraph.types import Checkpointer
 
-from compony_agents.agents.mcp import load_mcp_tools_sync
-from compony_agents.agents.memory import create_memory_tools
-from compony_agents.subagents import spec
-from compony_agents.subagents.backends import DEFAULT_BACKEND, build_async_subagents
-from compony_agents.subagents.spec import SubagentSpec
+if TYPE_CHECKING:
+    from deepagents.middleware.filesystem import FilesystemPermission
+    from langchain.agents.middleware import InterruptOnConfig
+    from langchain.agents.middleware.types import AgentMiddleware
+    from langchain.agents.structured_output import ResponseFormat
+    from langchain_core.runnables import Runnable
+    from langchain_core.tools import BaseTool
 
-TaskHandler = Callable[[dict[str, Any], str], Awaitable[Any]]
+_SYNC_PARAM_FIELDS = (
+    "system_prompt",
+    "tools",
+    "model",
+    "middleware",
+    "interrupt_on",
+    "skills",
+    "response_format",
+    "permissions",
+)
 
 
 class Business:
-    """Base class for one self-contained business capability surface."""
+    """Base class for one self-contained business capability surface.
+
+    Subagent parameters are class attributes; subclasses override them and combine
+    different subagents via :meth:`subagent` / :meth:`compiled_subagent` /
+    :meth:`async_subagent` (or override ``create_subagents`` /
+    ``create_async_subagents`` directly).
+    """
 
     name: ClassVar[str]
     description: ClassVar[str] = ""
-    subagents: ClassVar[Sequence[SubagentSpec]] = ()
-    memory_enabled: ClassVar[bool] = False
-    mcp_server: ClassVar[str] = ""
-    mcp_tools: ClassVar[Sequence[str]] = ()
-    async_backend: ClassVar[str] = DEFAULT_BACKEND
 
-    @property
-    def subagent_specs(self) -> list[SubagentSpec]:
-        """The business's declared subagents as a list."""
-        return list(self.subagents)
+    # Native SubAgent parameters (shared defaults for subclasses).
+    system_prompt: ClassVar[str | None] = None
+    mode: ClassVar[Literal["isolated", "fork"]] = "isolated"
+    tools: ClassVar[Sequence[BaseTool | Callable | dict[str, Any]] | None] = None
+    model: ClassVar[str | BaseChatModel | None] = None
+    middleware: ClassVar[list[AgentMiddleware] | None] = None
+    interrupt_on: ClassVar[dict[str, bool | InterruptOnConfig] | None] = None
+    skills: ClassVar[list[str] | None] = None
+    response_format: ClassVar[ResponseFormat[Any] | type | dict[str, Any] | None] = None
+    permissions: ClassVar[list[FilesystemPermission] | None] = None
+
+    # Native CompiledSubAgent parameter.
+    runnable: ClassVar[Runnable | None] = None
+
+    # Native AsyncSubAgent parameters.
+    graph_id: ClassVar[str | None] = None
+    url: ClassVar[str | None] = None
+    headers: ClassVar[dict[str, str] | None] = None
+    update_strategy: ClassVar[Literal["interrupt", "enqueue"] | None] = None
+    webhook: ClassVar[str | None] = None
+    notify_parent: ClassVar[bool | None] = None
+
+    # Explicit multi-subagent arrays (alternative to single-subagent attributes).
+    subagents: ClassVar[Sequence[SubAgent | CompiledSubAgent]] = ()
+    async_subagents: ClassVar[Sequence[AsyncSubAgent]] = ()
+
+    def subagent(self, **overrides: Any) -> SubAgent:
+        """Build one native ``SubAgent`` dict from the business attributes."""
+        values: dict[str, Any] = {
+            "name": self.name,
+            "description": self.description,
+            "system_prompt": self.system_prompt,
+            "mode": self.mode,
+            "tools": self.tools,
+            "model": self.model,
+            "middleware": self.middleware,
+            "interrupt_on": self.interrupt_on,
+            "skills": self.skills,
+            "response_format": self.response_format,
+            "permissions": self.permissions,
+        }
+        values.update(overrides)
+        return {key: value for key, value in values.items() if value is not None}
+
+    def compiled_subagent(self, **overrides: Any) -> CompiledSubAgent:
+        """Build one native ``CompiledSubAgent`` dict from the business attributes."""
+        values: dict[str, Any] = {
+            "name": self.name,
+            "description": self.description,
+            "runnable": self.runnable,
+            "mode": self.mode,
+        }
+        values.update(overrides)
+        spec = {key: value for key, value in values.items() if value is not None}
+        if spec.get("runnable") is None:
+            raise ValueError(f"Business {self.name!r} compiled subagent requires a runnable.")
+        return spec  # type: ignore[return-value]
+
+    def async_subagent(self, **overrides: Any) -> AsyncSubAgent:
+        """Build one native ``AsyncSubAgent`` dict from the business attributes."""
+        values: dict[str, Any] = {
+            "name": self.name,
+            "description": self.description,
+            "graph_id": self.graph_id,
+            "url": self.url,
+            "headers": self.headers,
+            "mode": self.mode,
+            "update_strategy": self.update_strategy,
+            "webhook": self.webhook,
+            "notify_parent": self.notify_parent,
+        }
+        values.update(overrides)
+        spec = {key: value for key, value in values.items() if value is not None}
+        if "headers" in spec:
+            spec["headers"] = dict(spec["headers"])
+        if not spec.get("graph_id"):
+            raise ValueError(f"Business {self.name!r} async subagent requires a graph_id.")
+        return spec  # type: ignore[return-value]
+
+    def subagent_configs(self) -> list[SubAgent | CompiledSubAgent]:
+        """Resolve synchronous subagents from arrays or single-subagent attributes."""
+        if self.subagents:
+            return list(self.subagents)
+        if self.runnable is not None:
+            return [self.compiled_subagent()]
+        if any(getattr(self, field) is not None for field in _SYNC_PARAM_FIELDS) or (
+            self.mode != "isolated"
+        ):
+            return [self.subagent()]
+        return []
+
+    def async_subagent_configs(self) -> list[AsyncSubAgent]:
+        """Resolve async subagents from the array or single-subagent attributes."""
+        if self.async_subagents:
+            return list(self.async_subagents)
+        if self.graph_id is not None:
+            return [self.async_subagent()]
+        return []
 
     @property
     def is_async(self) -> bool:
-        """Whether this business registers its capabilities asynchronously."""
-        return spec.is_async_registration(self.name, self.subagent_specs)
-
-    @property
-    def workflow_map(self) -> dict[str, str]:
-        """Derived ``graph_id -> subagent name`` map for synchronous graphs."""
-        return spec.workflow_map(self.name, self.subagent_specs)
-
-    @property
-    def async_assistants(self) -> list[dict[str, Any]]:
-        """Derived background declarations consumed by the carrier backend."""
-        return spec.async_assistants(self.name, self.subagent_specs)
+        """Whether this business registers asynchronously."""
+        return bool(self.async_subagent_configs())
 
     def validate(self) -> None:
-        """Validate the declared subagent surface (names, ids, registration mode)."""
-        spec.validate_specs(self.name, self.subagent_specs)
-
-    def validate_sync_graphs(self, built_names: set[str]) -> None:
-        """Assert built synchronous graphs match the declaration exactly."""
-        if not self.name or not self.subagent_specs:
-            return
-        self._assert_declaration_matches(
-            built_names,
-            spec.graph_subagent_names(self.name, self.subagent_specs),
-            kind="workflow/dynamic subagent",
-            source="workflow_subagents()",
-        )
-
-    def validate_task_handlers(self, handlers: Mapping[str, object]) -> None:
-        """Assert provided handlers match the declared background graph ids exactly."""
-        if not self.name or not self.subagent_specs:
-            return
-        self._assert_declaration_matches(
-            set(handlers),
-            spec.background_graph_ids(self.name, self.subagent_specs),
-            kind="background",
-            source="task_handlers()",
-        )
-
-    def _assert_declaration_matches(
-        self,
-        actual: set[str],
-        declared: set[str],
-        *,
-        kind: str,
-        source: str,
-    ) -> None:
-        missing = declared - actual
-        extra = actual - declared
-        if not (missing or extra):
-            return
-        details = []
-        if missing:
-            details.append(f"declared but not provided: {', '.join(sorted(missing))}")
-        if extra:
-            details.append(f"provided but not declared: {', '.join(sorted(extra))}")
-        raise RuntimeError(
-            f"Business {self.name!r} {kind} mismatch ({'; '.join(details)}). "
-            f"{source} must produce exactly what subagents declares."
-        )
-
-    def mcp_connection(self, settings: Any) -> dict[str, Any] | None:
-        """MCP connection declaration; ``None`` when the business owns no MCP server."""
-        return None
-
-    def tools(self, settings: Any) -> list[Any]:
-        """Tools owned by the business's synchronous domain agent."""
-        declared: list[Any] = []
-        if self.memory_enabled:
-            declared.extend(create_memory_tools(self.name))
-        if self.mcp_server:
-            declared.extend(
-                load_mcp_tools_sync(
-                    self.mcp_connection(settings) or {},
-                    list(self.mcp_tools),
-                )
+        """Validate the business's subagent arrays."""
+        sync_subagents = self.subagent_configs()
+        async_subagents = self.async_subagent_configs()
+        if sync_subagents and async_subagents:
+            raise ValueError(
+                f"Business {self.name!r} mixes synchronous and asynchronous subagents; "
+                "all subagents in a business must use the same registration mode."
             )
-        return declared
+        names = [entry["name"] for entry in (*sync_subagents, *async_subagents)]
+        if len(names) != len(set(names)):
+            raise ValueError(f"Business {self.name!r} declares duplicate subagent names.")
+        seen_graph_ids: set[str] = set()
+        for entry in async_subagents:
+            graph_id = entry["graph_id"]
+            prefix = f"{self.name}."
+            if not graph_id.startswith(prefix):
+                raise ValueError(
+                    f"Business {self.name!r} subagent {entry['name']!r} graph_id {graph_id!r} "
+                    f"must be namespaced as '{prefix}<workflow>'."
+                )
+            if graph_id in seen_graph_ids:
+                raise ValueError(
+                    f"Business {self.name!r} async subagent graph_id {graph_id!r} "
+                    "is declared twice."
+                )
+            seen_graph_ids.add(graph_id)
 
-    def workflow_subagents(
+    def create_subagents(
         self,
         model: BaseChatModel,
         *,
         checkpointer: Checkpointer | None = None,
-    ) -> list[CompiledSubAgent]:
-        """Compiled synchronous subagents; async-only businesses build none."""
-        return []
+    ) -> list[SubAgent | CompiledSubAgent]:
+        """Create this business's synchronous subagents for the supervisor."""
+        return self.subagent_configs()
 
-    def task_handlers(
-        self,
-        model: BaseChatModel,
-        checkpointer: Checkpointer | None,
-    ) -> dict[str, TaskHandler]:
-        """Background graph handlers served by a carrier; sync-only businesses serve none."""
-        return {}
-
-    def async_subagents(self, settings: Any) -> list[AsyncSubAgent]:
-        """Native ``AsyncSubAgent`` specs resolved through the configured carrier."""
-        return build_async_subagents(self, settings)  # type: ignore[return-value]
-
-    def build_mcp_server(self) -> Any:
-        """Build this business's standalone FastMCP server."""
-        raise NotImplementedError(f"Business {self.name!r} does not provide an MCP server.")
+    def create_async_subagents(self) -> list[AsyncSubAgent]:
+        """Return this business's declared native ``AsyncSubAgent`` specs."""
+        return self.async_subagent_configs()

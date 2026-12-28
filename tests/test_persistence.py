@@ -1,6 +1,5 @@
-from compony_agents.agents.memory import create_memory_tools
 from compony_agents.settings import Settings
-from compony_agents.subagents.resume.business import ResumeBusiness
+from compony_agents.subagents.resume.mcp.server import DEFAULT_DATABASE_URL
 
 
 def test_settings_default_to_subagents_and_protocol_services() -> None:
@@ -8,16 +7,9 @@ def test_settings_default_to_subagents_and_protocol_services() -> None:
 
     assert settings.database_url.startswith("postgresql://")
     assert settings.database_url.rsplit("/", 1)[-1] == "agent_platform"
-    # Business DSN defaults now live with the business class, not in platform
-    # Settings; the business DB stays separate from the platform DB.
-    assert ResumeBusiness.DEFAULTS["database_url"].rsplit("/", 1)[-1] == "resumes"
-    assert settings.database_url != ResumeBusiness.DEFAULTS["database_url"]
-    # Businesses are discovered from the in-package subagents directory.
-    assert settings.agent_config_dir.name == "subagents"
-    assert settings.protocol_business == "resume"
+    # The resume MCP service DSN default lives with the MCP server module,
+    # separate from the platform DB.
+    assert DEFAULT_DATABASE_URL.rsplit("/", 1)[-1] == "resumes"
+    assert settings.database_url != DEFAULT_DATABASE_URL
+    assert settings.protocol_graph_id == ""
     assert settings.agent_protocol_url.startswith("http://")
-
-
-def test_memory_tools_hide_runtime_from_model_schema() -> None:
-    for tool in create_memory_tools("resume"):
-        assert "runtime" not in tool.tool_call_schema.model_fields
