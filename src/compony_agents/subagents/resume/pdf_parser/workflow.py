@@ -20,7 +20,7 @@ from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import Checkpointer
 from pydantic import BaseModel, Field, ValidationError
 from pypdf import PdfReader
-
+from compony_agents.subagents.resume.pdf_parser.path_extractor import PathExtractor
 
 class ParsedPDFDocument(BaseModel):
     """Default, extensible schema for common document fields."""
@@ -278,7 +278,8 @@ def create_pdf_parser_subagent(
         state: dict[str, Any],
         config: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        file_path = _message_text(state)
+        message = _message_text(state)
+        file_path = PathExtractor().extract(message)[0]
         try:
             result = await graph.ainvoke({"file_path": file_path}, config=config)
         except (ValueError, FileNotFoundError) as error:
@@ -308,12 +309,14 @@ def create_pdf_parser_subagent(
     def reject_sync_invocation(_state: dict[str, Any]) -> dict[str, Any]:
         raise RuntimeError("The PDF parser subagent must be invoked asynchronously.")
 
-    return {
-        "name": name,
-        "description": description
-        or (
-            "Extract, OCR, validate, and persist a local PDF. Delegate only a task "
-            "whose entire message is the PDF path."
+    return CompiledSubAgent(
+        name=name,
+        description=description or (
+            "Parse, OCR, validate, and persist a local PDF resume.\n\n"
+            "Input format:\n"
+            'args: {"file_path": "/absolute/path/to/document.pdf"}\n\n'
+            "The file_path must be the absolute path to a local PDF file.\n"
+            "Do not include any additional arguments or fields."
         ),
-        "runnable": RunnableLambda(func=reject_sync_invocation, afunc=run),
-    }
+        runnable=RunnableLambda(func=reject_sync_invocation, afunc=run),
+    )

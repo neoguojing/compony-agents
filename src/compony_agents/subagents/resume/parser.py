@@ -58,7 +58,7 @@ class MCPResumeRepository:
         async with MCPAdapter(self._connection()) as adapter:
             tools = await adapter.list_tools()
             by_name = {tool.name: tool for tool in tools}
-            tool = by_name.get("create_resume")
+            tool = by_name.get("resume_mcp-create_resume")
             if tool is None:
                 raise RuntimeError("Resume MCP server did not expose the create_resume tool.")
             message = await tool.ainvoke(

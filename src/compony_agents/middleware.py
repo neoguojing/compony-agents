@@ -84,11 +84,11 @@ class LoggingMiddleware(AgentMiddleware):
         else:
             parts.append("[system]\n(none)")
         parts.append(
-            f"[messages] ({len(request.messages)})\n{self._format_messages(request.messages)}"
+            f"[messages] ({len(request.messages)})\n{self._format_messages([request.messages[-1]])}"
         )
-        tools = _tool_names(request.tools)
-        if tools:
-            parts.append(f"[tools] ({len(tools)}) {', '.join(tools)}")
+        # tools = _tool_names(request.tools)
+        # if tools:
+        #     parts.append(f"[tools] ({len(tools)}) {', '.join(tools)}")
         self._emit("\n\n".join(parts))
 
     def _log_response(self, stage: str, state: AgentState) -> None:
