@@ -44,7 +44,7 @@ class ResumeSyncBusiness(Business):
         return [
             create_resume_parser_subagent(
                 model=model,
-                allowed_file_root=settings.business("resume").get_path("file_dir"),
+                allowed_file_root=settings.resume.file_dir,
                 checkpointer=checkpointer,
             )
         ]
@@ -55,7 +55,9 @@ class ResumeAsyncBusiness(Business):
 
     The business only declares the native ``AsyncSubAgent``; the protocol server
     handler for ``resume.pdf_parse`` lives in
-    ``protocol_server/servers/resume_pdf_parse.py``.
+    ``protocol_server/servers/resume_pdf_parse.py``. The empty ``webhook`` opts
+    into completion callbacks; ``BusinessRegistry`` resolves it to
+    ``RESUME_WEBHOOK_URL`` / ``AGENT_WEBHOOK_URL`` at assembly time.
     """
 
     name = "resume"
@@ -66,9 +68,10 @@ class ResumeAsyncBusiness(Business):
             name="resume-async-pdf-parse",
             description="Parse one resume PDF in the background and store the candidate.",
             graph_id="resume.pdf_parse",
+            webhook=""
         ),
     )
 
 
 # Backward-compatible name for the registered async business.
-ResumeBusiness = ResumeSyncBusiness
+ResumeBusiness = ResumeAsyncBusiness

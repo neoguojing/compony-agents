@@ -11,7 +11,7 @@
 | A1 | **业务的承载与执行单位是 subagent** | 一个业务整体选择同步或异步注册，不把同一业务能力同时暴露为两种入口。同步 subagent 由 Supervisor 通过 `task` 委派；异步 subagent 由独立协议服务器后台执行。平台不认识"业务函数"、"业务接口"这类东西。 | `subagents/<biz>/business.py:Business.subagents` |
 | A2 | **subagent 是业务的基本执行单位** | 一个业务可声明/构建多个原生 subagent（同步 `SubAgent` / `CompiledSubAgent` 或后台 `AsyncSubAgent`）；需要多步或批量并发时在业务自己的 subagent / LangGraph graph 内实现。 | `subagents/business.py:Business.subagents/async_subagents` |
 | A3 | **业务的执行依据是它自己的 tool / MCP 声明** | 业务只声明 subagent 参数与工具；MCP 服务端独立于业务类，需要 MCP 工具集的 subagent 在自身包装内用 `MCPAdapter` 作为客户端获取工具，不泄漏给 Supervisor 或其他业务。 | `Business.tools/model/system_prompt/...` 属性 |
-| A4 | **workflow 不是独立业务属性，只是 subagent 的实现方式** | 确定性 DAG 用 `CompiledSubAgent`（`runnable` 为本地 LangGraph graph）或 `protocol_server/servers/` 中的异步 graph handler 包装；对话式能力用原生 `SubAgent`。业务只声明/返回 subagent 数组，不单独声明"工作流"。 | `subagents/business.py:Business.create_subagents` |
+| A4 | **workflow 不是独立业务属性，只是 subagent 的实现方式** | 确定性 DAG 用 `CompiledSubAgent`（`runnable` 为本地 LangGraph graph）或 `protocol_server/servers/` 中业务自有的异步 graph handler 包装；对话式能力用原生 `SubAgent`。业务只声明/返回 subagent 数组，不单独声明"工作流"。 | `subagents/business.py:Business.create_subagents` |
 | A5 | **业务自带 prompt 与 skills** | `agent.md`（业务 instructions）、`skills/*/SKILL.md` 等随业务目录走，文件系统即配置；长期记忆可使用 LangGraph Store，由业务自身决定。 | `subagents/business.py:Business` |
 
 由此得到业务契约面（一个业务必须且只需回答这五个问题）：
@@ -21,7 +21,7 @@
 我能做什么    → subagents / async_subagents  (A1/A4：deepagents 原生 subagent 数组)
 我怎么做      → tools 属性 / MCPAdapter 客户端包装  (A3：本地 tool + MCP)
 我知道什么    → agent.md / skills/            (A5：文件即配置)
-我需要什么服务 → <BIZ>_<KEY> env 命名空间      (每业务的 MCP / DB / protocol endpoint)
+我需要什么服务 → Settings.resume.*（RESUME_* 环境变量）  (每业务的 MCP / DB / protocol endpoint)
 ```
 
 创建 subagent 的接口抽象在 `Business` 基类，子类继承并按需覆写：
@@ -50,7 +50,7 @@ graph TD
     BIZ["subagents/&lt;biz&gt;/business.py<br/>Business subclass (subagents / tools / skills / MCP client)"]
   end
   subgraph 服务编排
-    PROTO["Agent Protocol server<br/>(每个 async subagent 独立实例)"]
+    PROTO["Agent Protocol server<br/>(每业务独立进程)"]
     MCPSVC["业务 MCP 服务 (每业务一实例)"]
     DB[("PostgreSQL<br/>agent_platform + &lt;biz&gt; 业务库")]
   end
@@ -94,9 +94,9 @@ graph TD
 
 - `Business` 只声明原生 `AsyncSubAgent`，`create_async_subagents()` 原样返回；
 - `BusinessRegistry.aggregate_async_subagents()` 在装配 Supervisor 时解析协议 endpoint
-  `<BIZ>_PROTOCOL_URL > AGENT_PROTOCOL_URL` 并合并 `PROTOCOL_API_KEY`
+  `RESUME_PROTOCOL_URL > AGENT_PROTOCOL_URL` 并合并 `PROTOCOL_API_KEY`
   鉴权头（显式 `url` 优先，`""` 强制 ASGI；显式 `headers` 合并覆盖默认头）；
-- 协议服务器处理器在 `protocol_server/servers/` 中按 `graph_id` 独立登记、独立部署。
+- 协议服务器处理器在 `protocol_server/servers/` 中由各业务独立定义/登记，并通过各自模块入口以独立进程部署。
 
 ### 3.3 命名空间与多业务共存
 
@@ -105,7 +105,7 @@ graph TD
 
 - 同步业务 `subagents` 数组由 `create_subagents()` 返回并经全体业务名称查重；
 - 异步业务的 `async_subagents` 声明的 graph_id 在装配期校验命名空间与唯一性；对应的
-  协议服务器处理器在 `protocol_server/servers/` 中按 graph_id 独立登记、独立部署。
+  协议服务器处理器在 `protocol_server/servers/` 中按业务独立定义、独立进程部署。
 
 违反即装配期报错，而不是运行期 `Unknown assistant`。
 
@@ -135,12 +135,11 @@ Supervisor 按业务模式只看到一种注册入口：同步业务的本地 su
 
 | 服务 | 键 | 说明 |
 |------|----|------|
-| 业务 MCP | `<BIZ>_MCP_URL` / `<BIZ>_MCP_HOST` / `<BIZ>_MCP_PORT` | 每业务一个独立 FastMCP 实例，LiteLLM 按 `<biz>` 路由上游 |
-| 业务库 | `<BIZ>_DATABASE_URL` | 业务独占逻辑库，只有本业务的 MCP server 读写 |
-| 协议服务器 | `<BIZ>_PROTOCOL_URL`（或 `AGENT_PROTOCOL_URL`） | 承载该业务 background subagent 的运行；每个 async subagent 一个独立协议服务器实例（`PROTOCOL_GRAPH_ID`） |
+| 业务 MCP | `RESUME_MCP_URL` / `RESUME_MCP_HOST` / `RESUME_MCP_PORT`（`settings.resume.*`） | 每业务一个独立 FastMCP 实例，LiteLLM 按 `<biz>` 路由上游 |
+| 业务库 | `RESUME_DATABASE_URL`（`settings.resume.database_url`） | 业务独占逻辑库，只有本业务的 MCP server 读写 |
+| 协议服务器 | `RESUME_PROTOCOL_URL`（或 `AGENT_PROTOCOL_URL`） | 承载该业务 background subagent 的运行；每业务一个独立协议服务器进程（模块入口如 `protocol_server.servers.resume_pdf_parse`，绑定 `RESUME_PROTOCOL_SERVER_HOST/PORT`） |
 
-平台侧不再存在任何单业务专属默认值：`PROTOCOL_GRAPH_ID` 按实例指定唯一 graph_id，
-`resume_mcp_url` 这类字段已迁入业务命名空间。
+平台侧不再存在任何单业务专属默认值：每个业务协议服务器由独立模块入口启动，`resume_mcp_url`、`resume_protocol_url` 这类字段均在业务命名空间。
 
 ### 4.3 新增一个业务（目标：只碰业务目录 + 一处注册）
 
@@ -149,7 +148,7 @@ Supervisor 按业务模式只看到一种注册入口：同步业务的本地 su
    `subagents`/`async_subagents`（或参数属性）；异步业务只声明 `AsyncSubAgent` 数组，
    不创建协议服务；MCP 服务端代码独立于业务类，业务只作为客户端在 subagent 包装内按需 `MCPAdapter`
 3. `registry.BUSINESS_CLASSES += (TalentBusiness,)` 注册（工厂自动实例化，无 manifest）
-4. 部署：复制 `talent-mcp` 服务块 + `agent-server` 块改 `PROTOCOL_GRAPH_ID`/端口，
+4. 部署：复制 `talent-mcp` 服务块 + `resume-agent-server` 服务块改命令模块/服务名/端口，
    LiteLLM 增 `mcp_servers.talent`，`.env` 增 `TALENT_*`
 5. 平台内核零改动（若第 5 步需要改平台代码，说明模型被违反，应先修模型）
 
@@ -169,9 +168,10 @@ src/compony_agents/
 │       ├── skills/         #     业务 skills（A5）
 │       ├── parser.py/models.py/validation.py/pdf_parser/  # 业务实现细节
 │       └── mcp/            #     业务自己的 MCP server（A3）
-├── protocol_server/        # 自托管 Agent Protocol 服务（每个 async subagent 独立实例）
-│   └── servers/            #   每个 async subagent 一个独立服务器定义（按 graph_id 登记）
-├── settings.py             # 平台配置（业务专属值一律不进这里）
+├── protocol_server/        # 自托管 Agent Protocol 服务（公共接口/框架 + 每业务独立进程）
+│   ├── interface.py/server.py  # 公共接口与通用端点
+│   └── servers/            #   每业务独立 server 模块（入口 + 按 graph_id 登记）
+├── settings.py             # 分类显式配置（Settings 平台字段 + ResumeSettings，含默认值/注释）
 ├── persistence.py          # 共享 PostgreSQL 资源
 └── api.py / agui.py        # 入口
 ```
@@ -199,7 +199,7 @@ businesses/<biz>/  业务目录（与平台同名域解耦）      subagents/<bi
 2. **P2 改名 `subagents/` → `businesses/`**：这是当前最伤认知成本的一处——目录叫
    `subagents`，装进去的却是"业务"，而 `subagent` 在本模型里是业务内部的执行单位。
    `git mv` 一次完成，平台 import 全量替换；`subagents/registry.py` 升入 `contract/`。
-3. **P3 协议服务保持独立目录 `protocol_server/`**：每个 async subagent 的服务器定义位于
+3. **P3 协议服务保持独立目录 `protocol_server/`**：每个业务的服务器定义/进程入口位于
    `protocol_server/servers/`，业务类不 import 其中的任何代码。
 4. 顶层 `platform/` 聚合为可选收尾：只有在平台代码继续膨胀时才做，否则维持
    `subagents/` + `protocol_server/` 的扁平结构即可，避免无收益的深度。
@@ -212,7 +212,7 @@ businesses/<biz>/  业务目录（与平台同名域解耦）      subagents/<bi
 - `pytest` 全绿，且**新约束有回归测试**（校验类改动必须有一条能触发报错的测试，
   否则等于没有约束）；
 - 契约测试：`Business.subagents` / `async_subagents` ↔ `create_*()` 一致，且每个 async
-  subagent 的 graph_id 在 `protocol_server/servers/` 中有独立服务器定义；
+  subagent 的 graph_id 在 `protocol_server/servers/` 中有独立服务器定义与进程入口；
 - 多业务演练：至少一条测试以"两个业务共存"为前提（namespaced graph_id、独立 endpoint、
   名字冲突即报错），因为单业务永远测不出编排缺陷；
 - 文档与部署同步：`compose.yaml`、`.env.example`、`docs/*` 与代码同源，废弃项标注替代项。

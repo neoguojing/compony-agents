@@ -18,18 +18,21 @@ services:
   #     ENABLED_SUBAGENTS: ${ENABLED_SUBAGENTS:-*}
   #     RESUME_FILE_DIR: /var/lib/compony-agents/resumes
   #     RESUME_MCP_URL: http://litellm:4000/resume_mcp/mcp
-  #     AGENT_PROTOCOL_URL: http://agent-server:2024
+  #     AGENT_PROTOCOL_URL: http://localhost:2024
+  #     RESUME_PROTOCOL_URL: http://resume-agent-server:2024
+  #     RESUME_WEBHOOK_URL: http://app:8000/api/webhooks/agent-run
   #     PROTOCOL_API_KEY: ${PROTOCOL_API_KEY:-}
   #   ports:
   #     - "${APP_PORT:-8000}:8000"
   #   volumes:
-  #     - ${RESUME_HOST_FILE_DIR:-./data/resumes}:/var/lib/compony-agents/resumes:ro
+  #     # app needs write access for POST /files uploads
+  #     - ${RESUME_HOST_FILE_DIR:-./data/resumes}:/var/lib/compony-agents/resumes
   #   depends_on:
   #     litellm:
   #       condition: service_healthy
   #     resume-mcp:
   #       condition: service_healthy
-  #     agent-server:
+  #     resume-agent-server:
   #       condition: service_healthy
   #   networks:
   #     - default
@@ -40,10 +43,10 @@ services:
   #     timeout: 5s
   #     retries: 3
 
-  # One Agent Protocol server instance per async subagent graph_id.
-  # Future async subagents add their own service block pointing at the same
-  # image with a different PROTOCOL_GRAPH_ID (and host port).
-  agent-server:
+  # Per-business Agent Protocol servers: one independent process/service per
+  # business server module under protocol_server/servers/. Adding a business
+  # copies this block with its own module command, port and <BIZ>_ env namespace.
+  resume-agent-server:
     image: compony-agents:local
     restart: unless-stopped
     build:
@@ -51,8 +54,8 @@ services:
       dockerfile: docker/app/Dockerfile
       args:
         PYTHON_BASE_IMAGE: ${PYTHON_BASE_IMAGE:-public.ecr.aws/docker/library/python:3.12-slim}
-    # Shared runtime image; command overrides the Dockerfile's default API CMD.
-    command: ["python", "-m", "compony_agents.protocol_server"]
+    # Shared runtime image; command launches only the resume business server.
+    command: ["python", "-m", "compony_agents.protocol_server.servers.resume_pdf_parse"]
     environment:
       OPENAI_MODEL: ${OPENAI_MODEL:-qwen-27b}
       MODEL_DISABLE_THINKING: ${MODEL_DISABLE_THINKING:-true}
@@ -61,12 +64,11 @@ services:
       DATABASE_URL: postgresql://${POSTGRES_USER:-admin}:${POSTGRES_PASSWORD:-123456}@postgres:5432/agent_platform
       RESUME_MCP_URL: http://litellm:4000/resume_mcp/mcp
       RESUME_FILE_DIR: /var/lib/compony-agents/resumes
-      PROTOCOL_GRAPH_ID: resume.pdf_parse
-      PROTOCOL_SERVER_HOST: 0.0.0.0
-      PROTOCOL_SERVER_PORT: "2024"
+      RESUME_PROTOCOL_SERVER_HOST: 0.0.0.0
+      RESUME_PROTOCOL_SERVER_PORT: "2024"
       PROTOCOL_API_KEY: ${PROTOCOL_API_KEY:-}
     ports:
-      - "${PROTOCOL_PORT:-2024}:2024"
+      - "${RESUME_PROTOCOL_PORT:-2024}:2024"
     volumes:
       - ${RESUME_HOST_FILE_DIR:-./data/resumes}:/var/lib/compony-agents/resumes:ro
     depends_on:
@@ -94,7 +96,7 @@ services:
       dockerfile: docker/app/Dockerfile
       args:
         PYTHON_BASE_IMAGE: ${PYTHON_BASE_IMAGE:-public.ecr.aws/docker/library/python:3.12-slim}
-    # Same runtime image, but a separate process entry point from agent-server.
+    # Same runtime image, but a separate process entry point from resume-agent-server.
     command: ["python", "-m", "compony_agents.subagents.resume.mcp.server"]
     environment:
       RESUME_MCP_HOST: 0.0.0.0

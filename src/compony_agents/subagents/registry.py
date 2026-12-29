@@ -155,7 +155,6 @@ class BusinessRegistry:
 _ASYNC_PASSTHROUGH: tuple[str, ...] = (
     "mode",
     "update_strategy",
-    "webhook",
     "notify_parent",
 )
 
@@ -185,6 +184,17 @@ def _resolve_async_subagent(
     url = declared_url if declared_url is not None else settings.business_protocol_url(business_id)
     if url:
         spec["url"] = url
+
+    # A declared webhook (including an explicit "" placeholder) opts the subagent
+    # into completion callbacks; an empty declaration resolves to the configured
+    # per-business/global callback URL.
+    if "webhook" in assistant:
+        declared_webhook = assistant.get("webhook")
+        webhook = (
+            declared_webhook if declared_webhook else settings.business_webhook_url(business_id)
+        )
+        if webhook:
+            spec["webhook"] = webhook
 
     headers: dict[str, str] = {}
     if settings.protocol_api_key:

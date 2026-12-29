@@ -10,6 +10,11 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.store.memory import InMemoryStore
 from langgraph.types import Checkpointer
+from deepagents.profiles import (
+    GeneralPurposeSubagentProfile,
+    HarnessProfile,
+    register_harness_profile,
+)
 
 from compony_agents.middleware import LoggingMiddleware
 from compony_agents.model import create_chat_model
@@ -124,6 +129,15 @@ def create_main_graph(
         checkpointer=active_checkpointer,
     )
 
+    # 禁用默认 general-purpose
+    register_harness_profile(
+        f"openai:{settings.openai_model}",
+        HarnessProfile(
+            general_purpose_subagent=GeneralPurposeSubagentProfile(
+                enabled=False
+            )
+        ),
+    )
     return create_deep_agent(
         model=model,
         memory=["./memories/AGENTS.md"],

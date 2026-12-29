@@ -1,20 +1,27 @@
-"""Protocol server definition for the ``resume.pdf_parse`` async subagent."""
+"""Protocol server process for the ``resume.pdf_parse`` async subagent.
+
+Run as its own process:
+
+    python -m compony_agents.protocol_server.servers.resume_pdf_parse
+"""
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from compony_agents.protocol_server.interface import SubagentServer
+from compony_agents.protocol_server.server import run_server
 from compony_agents.subagents.resume.parser import create_resume_parser_graph
 
 if TYPE_CHECKING:
     from langchain_core.language_models import BaseChatModel
     from langgraph.types import Checkpointer
 
-    from compony_agents.protocol_server.server import RunHandler
+    from compony_agents.protocol_server.interface import RunHandler
     from compony_agents.settings import Settings
 
 
-class ResumePdfParseServer:
+class ResumePdfParseServer(SubagentServer):
     graph_id = "resume.pdf_parse"
 
     def create_handler(
@@ -23,7 +30,7 @@ class ResumePdfParseServer:
         checkpointer: Checkpointer | None,
         settings: Settings,
     ) -> RunHandler:
-        allowed_file_root = settings.business("resume").get_path("file_dir")
+        allowed_file_root = settings.resume.file_dir
         graph = create_resume_parser_graph(
             model=model,
             checkpointer=checkpointer,
@@ -40,3 +47,12 @@ class ResumePdfParseServer:
             )
 
         return run
+
+
+def main() -> None:
+    """Start only the resume protocol server in this process."""
+    run_server(ResumePdfParseServer())
+
+
+if __name__ == "__main__":
+    main()

@@ -14,7 +14,7 @@
 Langgraph Agent Endpoint  
 operationId: `langgraph_agent_endpoint_agent_post`
 
-请求体:`[RunAgentInput](#data-models)`
+请求体 `application/json`（必填）:`[RunAgentInput](#data-models)`
 
 (字段定义见 Data Models 中的 [RunAgentInput])
 
@@ -42,6 +42,45 @@ operationId: `list_agents_agents_get`
 | --- | --- |
 | 200 | Successful Response `application/json` → object |
 
+### POST `/api/webhooks/agent-run`
+
+Receive Agent Run Webhook  
+Receive a completed background run and continue the main graph.
+
+A business protocol server posts the terminal run result here (the URL comes
+from the ``AsyncSubAgent.webhook`` registration). The callback is converted
+into a user message on the parent conversation thread (``parent_thread_id``
+when present, otherwise ``thread_id``) and passed to the shared compiled main
+graph through ``ainvoke``.  
+operationId: `receive_agent_run_webhook_api_webhooks_agent_run_post`
+
+请求体 `application/json`（必填）:`[AgentRunWebhookPayload](#data-models)`
+
+(字段定义见 Data Models 中的 [AgentRunWebhookPayload])
+
+| 响应 | 模型 |
+| --- | --- |
+| 200 | Successful Response `application/json` → [AgentRunWebhookResponse](#data-models) |
+| 422 | Validation Error `application/json` → [HTTPValidationError](#data-models) |
+
+### POST `/files`
+
+Upload File  
+Store an uploaded file in the business's shared file directory.
+
+The returned ``file_path`` is an absolute server-side path that can be passed to
+the supervisor (``/agent``) or a business protocol server for background parsing.  
+operationId: `upload_file_files_post`
+
+请求体 `multipart/form-data`（必填）:`[Body_upload_file_files_post](#data-models)`
+
+(字段定义见 Data Models 中的 [Body_upload_file_files_post])
+
+| 响应 | 模型 |
+| --- | --- |
+| 200 | Successful Response `application/json` → [FileUploadResponse](#data-models) |
+| 422 | Validation Error `application/json` → [HTTPValidationError](#data-models) |
+
 ### GET `/healthz`
 
 Healthz  
@@ -68,6 +107,31 @@ string.
 | `content` | object | 是 |  |
 | `metadata` | object | null | 否 |  |
 
+### `AgentRunWebhookPayload`
+Completion callback posted by a business protocol server.
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `event` | string | null | 否 |  |
+| `run_id` | string | null | 否 |  |
+| `thread_id` | string | 是 | minLength=1 |
+| `assistant_id` | string | null | 否 |  |
+| `status` | string | 否 | default="success" |
+| `result` | any | 否 |  |
+| `error` | string | null | 否 |  |
+| `parent_thread_id` | string | null | 否 |  |
+
+### `AgentRunWebhookResponse`
+Outcome of feeding a background run result into the main graph.
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `status` | string | 是 |  |
+| `thread_id` | string | 是 |  |
+| `run_id` | string | null | 否 |  |
+| `assistant_id` | string | null | 否 |  |
+| `reply` | string | null | 否 |  |
+
 ### `AssistantMessage`
 A message from the agent. Content is optional because a turn may consist
 only of tool calls.
@@ -92,6 +156,13 @@ An audio part.
 | `id` | string | null | 否 |  |
 | `source` | any | 是 |  |
 | `metadata` | any | null | 否 |  |
+
+### `Body_upload_file_files_post`
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `file` | string<binary> | 是 | File to store in the business file directory. |
+| `business` | string | 否 | Business id whose file directory receives the file.; default="resume" |
 
 ### `Context`
 A named piece of ambient information given to the agent for the run,
@@ -147,6 +218,18 @@ the part as it drops any part it cannot use.
 | `value` | string | 是 |  |
 | `provider` | string | null | 否 |  |
 | `mimeType` | string | null | 否 |  |
+
+### `FileUploadResponse`
+Stored upload location for passing to a business subagent.
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `business` | string | 是 |  |
+| `file_name` | string | 是 |  |
+| `stored_file_name` | string | 是 |  |
+| `file_path` | string | 是 |  |
+| `size_bytes` | integer | 是 |  |
+| `content_type` | string | null | 否 |  |
 
 ### `FunctionCall`
 The name and arguments of a tool call.

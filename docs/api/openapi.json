@@ -56,6 +56,137 @@
         "title": "ActivityMessage",
         "type": "object"
       },
+      "AgentRunWebhookPayload": {
+        "additionalProperties": true,
+        "description": "Completion callback posted by a business protocol server.",
+        "properties": {
+          "assistant_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assistant Id"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "event": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Event"
+          },
+          "parent_thread_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Thread Id"
+          },
+          "result": {
+            "title": "Result"
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
+          },
+          "status": {
+            "default": "success",
+            "title": "Status",
+            "type": "string"
+          },
+          "thread_id": {
+            "minLength": 1,
+            "title": "Thread Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "thread_id"
+        ],
+        "title": "AgentRunWebhookPayload",
+        "type": "object"
+      },
+      "AgentRunWebhookResponse": {
+        "description": "Outcome of feeding a background run result into the main graph.",
+        "properties": {
+          "assistant_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assistant Id"
+          },
+          "reply": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reply"
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "thread_id": {
+            "title": "Thread Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "thread_id"
+        ],
+        "title": "AgentRunWebhookResponse",
+        "type": "object"
+      },
       "AssistantMessage": {
         "additionalProperties": true,
         "description": "A message from the agent. Content is optional because a turn may consist\nonly of tool calls.",
@@ -204,6 +335,28 @@
           "source"
         ],
         "title": "AudioPart",
+        "type": "object"
+      },
+      "Body_upload_file_files_post": {
+        "properties": {
+          "business": {
+            "default": "resume",
+            "description": "Business id whose file directory receives the file.",
+            "title": "Business",
+            "type": "string"
+          },
+          "file": {
+            "contentMediaType": "application/octet-stream",
+            "description": "File to store in the business file directory.",
+            "format": "binary",
+            "title": "File",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "title": "Body_upload_file_files_post",
         "type": "object"
       },
       "Context": {
@@ -423,6 +576,51 @@
           "value"
         ],
         "title": "FileSource",
+        "type": "object"
+      },
+      "FileUploadResponse": {
+        "description": "Stored upload location for passing to a business subagent.",
+        "properties": {
+          "business": {
+            "title": "Business",
+            "type": "string"
+          },
+          "content_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content Type"
+          },
+          "file_name": {
+            "title": "File Name",
+            "type": "string"
+          },
+          "file_path": {
+            "title": "File Path",
+            "type": "string"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          },
+          "stored_file_name": {
+            "title": "Stored File Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "business",
+          "file_name",
+          "stored_file_name",
+          "file_path",
+          "size_bytes"
+        ],
+        "title": "FileUploadResponse",
         "type": "object"
       },
       "FunctionCall": {
@@ -1398,6 +1596,90 @@
         "summary": "List Agents",
         "tags": [
           "agents"
+        ]
+      }
+    },
+    "/api/webhooks/agent-run": {
+      "post": {
+        "description": "Receive a completed background run and continue the main graph.\n\nA business protocol server posts the terminal run result here (the URL comes\nfrom the ``AsyncSubAgent.webhook`` registration). The callback is converted\ninto a user message on the parent conversation thread (``parent_thread_id``\nwhen present, otherwise ``thread_id``) and passed to the shared compiled main\ngraph through ``ainvoke``.",
+        "operationId": "receive_agent_run_webhook_api_webhooks_agent_run_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentRunWebhookPayload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentRunWebhookResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Receive Agent Run Webhook",
+        "tags": [
+          "webhooks"
+        ]
+      }
+    },
+    "/files": {
+      "post": {
+        "description": "Store an uploaded file in the business's shared file directory.\n\nThe returned ``file_path`` is an absolute server-side path that can be passed to\nthe supervisor (``/agent``) or a business protocol server for background parsing.",
+        "operationId": "upload_file_files_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_upload_file_files_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileUploadResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Upload File",
+        "tags": [
+          "files"
         ]
       }
     },

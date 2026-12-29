@@ -1,4 +1,4 @@
-"""Minimal self-hosted Agent Protocol server for one async subagent graph.
+"""Minimal self-hosted Agent Protocol server framework.
 
 Implements exactly the endpoints the LangGraph SDK drives from
 ``AsyncSubAgentMiddleware``:
@@ -10,23 +10,41 @@ Implements exactly the endpoints the LangGraph SDK drives from
     GET  /threads/{thread_id}
     POST /threads/{thread_id}/runs/{run_id}/cancel
 
-Each async subagent gets its own protocol server instance/app bound to one
-``graph_id`` (the Agent Protocol ``assistant_id``) and its run handler.
+This module is the common layer shared by all businesses. Each business
+declares a :class:`~compony_agents.protocol_server.interface.SubagentServer`
+subclass and starts it in its own process via :func:`run_server`.
 """
 
 import asyncio
 import json
-import sys
+import logging
 import uuid
-from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
+from collections.abc import AsyncGenerator, Callable, Mapping
 from contextlib import asynccontextmanager
 from typing import Any
+from urllib.parse import urlsplit
 
+import httpx
 from fastapi import Depends, FastAPI, HTTPException, Request
 
+from compony_agents.protocol_server.interface import RunHandler, SubagentServer
 from compony_agents.protocol_server.store import ACTIVE_RUN_STATUSES, ProtocolStore
 
-RunHandler = Callable[[dict[str, Any], str], Awaitable[Any]]
+WEBHOOK_TIMEOUT_SECONDS = 10.0
+logger = logging.getLogger(__name__)
+
+__all__ = [
+    "RunHandler",
+    "SubagentServer",
+    "build_server_app",
+    "create_app",
+    "extract_parent_thread_id",
+    "extract_user_payload",
+    "extract_webhook_url",
+    "post_webhook",
+    "resolve_server_bind",
+    "run_server",
+]
 
 
 def extract_user_payload(body: Mapping[str, Any]) -> tuple[str, dict[str, Any]]:
@@ -51,6 +69,66 @@ def extract_user_payload(body: Mapping[str, Any]) -> tuple[str, dict[str, Any]]:
         if isinstance(parsed, dict):
             return text, parsed
     return text, {"file_path": text}
+
+
+def extract_webhook_url(body: Mapping[str, Any]) -> str | None:
+    """Return the completion webhook URL from a run request body, if present."""
+    raw = body.get("webhook")
+    if raw is None or raw == "":
+        return None
+    if not isinstance(raw, str):
+        raise ValueError("webhook must be a URL string.")
+    parsed = urlsplit(raw)
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        raise ValueError(f"Invalid webhook URL: {raw!r}")
+    return raw
+
+
+def extract_parent_thread_id(body: Mapping[str, Any]) -> str | None:
+    """Return the launching parent thread id carried by an async run request."""
+    config = body.get("config")
+    if isinstance(config, Mapping):
+        configurable = config.get("configurable")
+        if isinstance(configurable, Mapping):
+            parent = configurable.get("deepagents_parent")
+            if isinstance(parent, Mapping):
+                parent_thread_id = parent.get("thread_id")
+                if isinstance(parent_thread_id, str) and parent_thread_id:
+                    return parent_thread_id
+    metadata = body.get("metadata")
+    if isinstance(metadata, Mapping):
+        parent_thread_id = metadata.get("parent_thread_id")
+        if isinstance(parent_thread_id, str) and parent_thread_id:
+            return parent_thread_id
+    parent_thread_id = body.get("parent_thread_id")
+    if isinstance(parent_thread_id, str) and parent_thread_id:
+        return parent_thread_id
+    return None
+
+
+def _jsonable(value: Any) -> Any:
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    try:
+        return json.loads(json.dumps(value, ensure_ascii=False, default=str))
+    except (TypeError, ValueError):
+        return str(value)
+
+
+async def post_webhook(
+    webhook: str,
+    payload: Mapping[str, Any],
+    *,
+    api_key: str = "",
+    timeout: float = WEBHOOK_TIMEOUT_SECONDS,
+) -> None:
+    """POST a run-completion callback to the registered webhook URL."""
+    headers = {"Content-Type": "application/json", "Accept": "application/json"}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+    async with httpx.AsyncClient(timeout=timeout) as client:
+        response = await client.post(webhook, json=payload, headers=headers)
+        response.raise_for_status()
 
 
 def _assistant_content(result: Any) -> str:
@@ -81,15 +159,70 @@ def create_app(
         if api_key and request.headers.get("authorization", "") != f"Bearer {api_key}":
             raise HTTPException(status_code=401, detail="Invalid bearer token")
 
-    async def _execute_run(run_id: str, thread_id: str, payload: dict[str, Any]) -> None:
+    async def _notify_webhook(
+        webhook: str | None,
+        *,
+        run_id: str,
+        thread_id: str,
+        status: str,
+        result: Any = None,
+        error: str | None = None,
+        parent_thread_id: str | None = None,
+    ) -> None:
+        if not webhook:
+            return
+        payload = {
+            "event": "agent.run.finished",
+            "run_id": run_id,
+            "thread_id": thread_id,
+            "assistant_id": assistant_id,
+            "status": status,
+            "result": _jsonable(result),
+            "error": error,
+            "parent_thread_id": parent_thread_id,
+        }
+        try:
+            await post_webhook(webhook, payload, api_key=api_key)
+        except Exception:  # noqa: BLE001 - callback failure never changes run outcome
+            logger.warning(
+                "Webhook callback failed for run %s -> %s",
+                run_id,
+                webhook,
+                exc_info=True,
+            )
+
+    async def _execute_run(
+        run_id: str,
+        thread_id: str,
+        payload: dict[str, Any],
+        *,
+        webhook: str | None = None,
+        parent_thread_id: str | None = None,
+    ) -> None:
         await store.update_run(run_id, "running")
         try:
             result = await handler(payload, thread_id)
         except asyncio.CancelledError:
             await store.update_run(run_id, "cancelled")
+            await _notify_webhook(
+                webhook,
+                run_id=run_id,
+                thread_id=thread_id,
+                status="cancelled",
+                parent_thread_id=parent_thread_id,
+            )
             raise
         except Exception as error:  # noqa: BLE001 - surface as run error per protocol
-            await store.update_run(run_id, "error", f"{type(error).__name__}: {error}")
+            error_text = f"{type(error).__name__}: {error}"
+            await store.update_run(run_id, "error", error_text)
+            await _notify_webhook(
+                webhook,
+                run_id=run_id,
+                thread_id=thread_id,
+                status="error",
+                error=error_text,
+                parent_thread_id=parent_thread_id,
+            )
             return
         thread = await store.get_thread(thread_id) or {"messages": []}
         messages = list(thread["messages"]) + [
@@ -97,6 +230,14 @@ def create_app(
         ]
         await store.set_thread_result(thread_id, messages)
         await store.update_run(run_id, "success")
+        await _notify_webhook(
+            webhook,
+            run_id=run_id,
+            thread_id=thread_id,
+            status="success",
+            result=result,
+            parent_thread_id=parent_thread_id,
+        )
 
     @asynccontextmanager
     async def _default_lifespan(_app: FastAPI) -> AsyncGenerator[None]:
@@ -126,6 +267,11 @@ def create_app(
             )
 
         text, payload = extract_user_payload(body)
+        try:
+            webhook = extract_webhook_url(body)
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from None
+        parent_thread_id = extract_parent_thread_id(body)
         if body.get("multitask_strategy") == "interrupt":
             for cancelled_run_id in await store.cancel_active_runs(thread_id):
                 cancel_task(cancelled_run_id)
@@ -134,7 +280,13 @@ def create_app(
 
         run = await store.create_run(str(uuid.uuid4()), thread_id, assistant_id)
         task = asyncio.create_task(
-            _execute_run(run["run_id"], thread_id, payload),
+            _execute_run(
+                run["run_id"],
+                thread_id,
+                payload,
+                webhook=webhook,
+                parent_thread_id=parent_thread_id,
+            ),
             name=f"protocol-run-{run['run_id']}",
         )
         run_tasks[run["run_id"]] = task
@@ -169,15 +321,13 @@ def create_app(
     return app
 
 
-def build_server_app(graph_id: str, *, settings: Any | None = None) -> FastAPI:
-    """Build an independent protocol server app for one async subagent graph."""
+def build_server_app(server: SubagentServer, *, settings: Any | None = None) -> FastAPI:
+    """Build the protocol app for one business-owned server definition."""
     from compony_agents.model import create_chat_model
     from compony_agents.persistence import get_postgres_resources
-    from compony_agents.protocol_server.servers import get_server
     from compony_agents.settings import get_settings
 
     settings = settings or get_settings()
-    server = get_server(graph_id)
     if not settings.database_url:
         raise RuntimeError("The protocol server requires DATABASE_URL (platform database).")
     resources = get_postgres_resources(settings.database_url)
@@ -191,7 +341,7 @@ def build_server_app(graph_id: str, *, settings: Any | None = None) -> FastAPI:
             await resources.setup_async()
             await store.setup()
             model = create_chat_model(settings)
-            handlers["run"] = server.build_handler(model, resources.checkpointer, settings)
+            handlers["run"] = server.create_handler(model, resources.checkpointer, settings)
             yield
         finally:
             await resources.aclose()
@@ -205,39 +355,39 @@ def build_server_app(graph_id: str, *, settings: Any | None = None) -> FastAPI:
 
     return create_app(
         store,
-        graph_id,
+        server.graph_id,
         dispatch,
         api_key=settings.protocol_api_key,
         lifespan=lifespan,
     )
 
 
-def build_production_app(graph_id: str | None = None) -> FastAPI:
-    """Protocol server app for one async subagent graph (``graph_id``)."""
-    from compony_agents.settings import get_settings
+def resolve_server_bind(server: SubagentServer, settings: Any) -> tuple[str, int]:
+    """Resolve host/port for one business server process.
 
-    settings = get_settings()
-    selected = graph_id or settings.protocol_graph_id
-    if not selected:
-        raise RuntimeError(
-            "An async subagent graph id is required (CLI argument or PROTOCOL_GRAPH_ID)."
-        )
-    return build_server_app(selected, settings=settings)
+    Uses the typed ``Settings.protocol_server_bind()`` mapping: the resume
+    business reads ``RESUME_PROTOCOL_SERVER_HOST/PORT`` and other businesses
+    fall back to ``PROTOCOL_SERVER_HOST/PORT``.
+    """
+    return settings.protocol_server_bind(server.business_id)
 
 
-def main(graph_id: str | None = None) -> None:
+def run_server(
+    server: SubagentServer,
+    *,
+    settings: Any | None = None,
+    host: str | None = None,
+    port: int | None = None,
+) -> None:
+    """Start one business protocol server process."""
     import uvicorn
 
     from compony_agents.settings import get_settings
 
-    settings = get_settings()
-    selected = graph_id or (sys.argv[1] if len(sys.argv) > 1 else None)
+    settings = settings or get_settings()
+    bind_host, bind_port = resolve_server_bind(server, settings)
     uvicorn.run(
-        build_production_app(selected),
-        host=settings.protocol_server_host,
-        port=settings.protocol_server_port,
+        build_server_app(server, settings=settings),
+        host=host or bind_host,
+        port=port or bind_port,
     )
-
-
-if __name__ == "__main__":
-    main()

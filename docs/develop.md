@@ -13,23 +13,37 @@ make install
 
 Makefile 使用 uv 管理仓库根目录下的 `.venv`。`make install` 会同步锁定的开发依赖；`make run`、`make test` 等目标会自动确保依赖已同步。不要提交 `.env`、密钥或简历文件。
 
-### 常用配置
+### 配置说明
 
-`.env.example` 是全部环境变量和默认值的来源。通常只需关注以下几组：
+所有配置在 `src/compony_agents/settings.py` 的 `Settings` 中显式声明并有默认值；完整分类表、默认值和修改示例见[配置说明](./configuration.md)。`.env.example` 是按 8 类分组并逐项注释的配置模板：
 
-| 配置 | 用途 |
-| --- | --- |
-| `OPENAI_MODEL`、`OPENAI_BASE_URL`、`LITELLM_MASTER_KEY` | 模型路由名、LiteLLM endpoint 和应用访问 LiteLLM 的 key；本机 Python 默认连接 `localhost:4000`。 |
-| `OLLAMA_API_BASE`、`VLLM_API_BASE`、`*_API_KEY` | LiteLLM 的模型 provider 地址和可选云端凭据；容器访问宿主机服务默认使用 `host.docker.internal`。 |
-| `ENABLED_SUBAGENTS` | 启用的业务 id（`subagents/<biz>`，逗号分隔，`*` 全启）。 |
-| `AGUI_API_KEY`、`AGUI_ALLOWED_ORIGINS` | 可选 API Bearer token 和浏览器 CORS origin。 |
-| `DATABASE_URL`、`RESUME_DATABASE_URL`、`POSTGRES_USER`、`POSTGRES_PASSWORD` | 分别连接 `agent_platform`（LangGraph checkpoint/Store、Agent Protocol threads/runs）和 `resumes`（简历 MCP 业务数据）；用户名默认 `admin`，本地开发密码默认 `123456`。本机默认使用 `localhost:5432`；Compose 使用内部 `postgres` 服务地址。 |
-| `RESUME_MCP_URL`、`RESUME_FILE_DIR`、`RESUME_HOST_FILE_DIR` | MCP endpoint、本机简历允许读取的目录和 Compose 宿主机 PDF 目录；Compose 使用内部 MCP endpoint 和只读文件挂载。 |
-| `PROTOCOL_*`、`AGENT_PROTOCOL_URL`、`<BIZ>_PROTOCOL_URL`、`<BIZ>_MCP_*` | 每个 Agent Protocol 实例通过 CLI 参数或 `PROTOCOL_GRAPH_ID` 托管一个异步 subagent graph_id；Supervisor 按 `<BIZ>_PROTOCOL_URL > AGENT_PROTOCOL_URL` 解析协议地址；各业务 MCP 服务自己的 host/port/DSN。 |
-| `AGENT_RECURSION_LIMIT` | LangGraph 递归预算（嵌套子图共享）。 |
-| `APP_PORT`、`LITELLM_PORT` | Compose 映射到宿主机的 API/LiteLLM 端口，默认 `8000`/`4000`。 |
+```bash
+cp .env.example .env   # 所有应用配置已有默认值，只需按需修改
+```
 
-本机 API 连接 LiteLLM 的默认地址是 `OPENAI_BASE_URL=http://localhost:4000/v1`；Compose 中 app/agent-server 使用服务名访问 LiteLLM，配置由 `compose.yaml` 覆盖为容器网络地址。默认 LiteLLM model alias 是 `qwen-27b`，需确保 Ollama/vLLM 服务及 `config/litellm/config.yaml` 中的路由匹配。云端模型还需设置对应 provider key。
+主要分组：
+
+| 分组 | 关键变量 | 默认值/说明 |
+| --- | --- | --- |
+| 模型接入 | `OPENAI_MODEL`、`OPENAI_BASE_URL`、`LITELLM_MASTER_KEY`、`MODEL_DISABLE_THINKING` | `qwen-27b` / `http://localhost:4000/v1` / 本地开发 key / `true` |
+| API 服务 | `AGUI_API_KEY`、`AGUI_ALLOWED_ORIGINS` | 空（不鉴权）/ `http://localhost:4173` |
+| Agent 运行 | `ENABLED_SUBAGENTS`、`AGENT_RECURSION_LIMIT` | `*` / `60` |
+| 平台数据库 | `DATABASE_URL`、`POSTGRES_USER`、`POSTGRES_PASSWORD`、`POSTGRES_DB` | `agent_platform` 库 / `admin` / `123456` / `resumes` |
+| 协议服务器与回调 | `PROTOCOL_SERVER_HOST/PORT`、`PROTOCOL_API_KEY`、`AGENT_PROTOCOL_URL`、`AGENT_WEBHOOK_URL` | `127.0.0.1` / `2024` / 空 / `http://localhost:2024` / `http://localhost:8000/api/webhooks/agent-run` |
+| Resume 业务 | `RESUME_FILE_DIR`、`RESUME_MCP_URL`、`RESUME_DATABASE_URL`、`RESUME_MCP_HOST/PORT`、`RESUME_PROTOCOL_*`、`RESUME_WEBHOOK_URL` | `./data/resumes` / `http://localhost:4000/resume_mcp/mcp` / `resumes` 库 / `127.0.0.1:8002` / 协议端口 `2024` / 回调留空回退全局 |
+| Compose / LiteLLM | `APP_PORT`、`LITELLM_PORT`、`OLLAMA_API_BASE`、`VLLM_API_BASE`、`LITELLM_BASE_URL`、`*_API_KEY` | 仅 Compose/LiteLLM 容器使用 |
+
+配置读取优先级：`进程环境变量 > .env > settings.py 默认值`。代码中直接读取类型化字段：
+
+```python
+settings = get_settings()
+settings.openai_model
+settings.resume.file_dir      # Path("data/resumes")
+settings.resume.mcp_url
+settings.resume.protocol_url  # 已解析全局回退后的地址
+```
+
+本机 API 连接 LiteLLM 的默认地址是 `OPENAI_BASE_URL=http://localhost:4000/v1`；Compose 中 app/各业务协议服务器使用服务名访问 LiteLLM，配置由 `compose.yaml` 覆盖为容器网络地址。默认 LiteLLM model alias 是 `qwen-27b`，需确保 Ollama/vLLM 服务及 `config/litellm/config.yaml` 中的路由匹配。云端模型还需设置对应 provider key。
 
 ## 本机运行 API
 
@@ -80,7 +94,7 @@ curl -fsS http://localhost:8000/agents
 
 ## 全栈简历流程
 
-全栈 Compose 启动 Agent API（app）、每业务独立的 MCP 服务（如 resume-mcp）、每个 async subagent 一个的 Agent Protocol server（agent-server）、PostgreSQL 和 LiteLLM。首次创建 PostgreSQL volume 时，初始化脚本会创建 `agent_platform`；`POSTGRES_DB`（默认 `resumes`）承载简历业务数据。两个库使用同一 PostgreSQL 实例和凭据。旧版 Compose volume 不会自动执行初始化脚本，启动 app 前按本节前述说明补建 `agent_platform`；原有平台表不会自动迁移。`POSTGRES_PASSWORD` 默认是仅供本地开发的 `123456`；共享或部署环境必须设置强密码。默认简历输入目录是 `./data/resumes`，通过 `RESUME_HOST_FILE_DIR` 可更换。把 PDF 放入该目录后，app 与协议服务器仅以只读方式挂载访问。
+全栈 Compose 启动 Agent API（app）、每业务独立的 MCP 服务（如 resume-mcp）、每业务独立的 Agent Protocol server（如 resume-agent-server）、PostgreSQL 和 LiteLLM。首次创建 PostgreSQL volume 时，初始化脚本会创建 `agent_platform`；`POSTGRES_DB`（默认 `resumes`）承载简历业务数据。两个库使用同一 PostgreSQL 实例和凭据。旧版 Compose volume 不会自动执行初始化脚本，启动 app 前按本节前述说明补建 `agent_platform`；原有平台表不会自动迁移。`POSTGRES_PASSWORD` 默认是仅供本地开发的 `123456`；共享或部署环境必须设置强密码。默认简历输入目录是 `./data/resumes`，通过 `RESUME_HOST_FILE_DIR` 可更换。用户可直接 `POST /files` 上传 PDF（app 以可写方式挂载该目录），或把文件放入宿主机目录；resume-agent-server 以只读方式挂载同一目录。
 
 ```bash
 docker compose config --quiet
@@ -116,7 +130,7 @@ curl -N http://localhost:8000/agent \
 常用运维命令：
 
 ```bash
-docker compose logs -f app resume-mcp agent-server litellm
+docker compose logs -f app resume-mcp resume-agent-server litellm
 docker compose down
 ```
 
@@ -160,7 +174,7 @@ CI 使用 `uv sync --locked`，并运行 Ruff、pytest 和 Python package build�
 
 ```bash
 make run-resume-mcp
-make run-protocol-server
+make run-protocol-server   # 默认启动 resume 业务协议服务器（PROTOCOL_SERVER=resume_pdf_parse）
 ```
 
-业务 MCP（如 `resume-mcp`）需要自己的库变量（如 `RESUME_DATABASE_URL`）；`agent-server`（`PROTOCOL_GRAPH_ID` 或 CLI 参数 `make run-protocol-server GRAPH_ID=<graph_id>` 指定唯一 graph_id，每个 async subagent 一个进程）需要 `DATABASE_URL` 并依赖 LiteLLM/MCP endpoint。两个进程都不是本机 API 快速启动的必需项。
+业务 MCP（如 `resume-mcp`）需要自己的库变量（如 `RESUME_DATABASE_URL`）；业务协议服务器（`make run-protocol-server PROTOCOL_SERVER=<server_module>` 等价于 `python -m compony_agents.protocol_server.servers.<server_module>`，每个业务一个独立进程）需要 `DATABASE_URL` 并依赖 LiteLLM/MCP endpoint。这些进程都不是本机 API 快速启动的必需项。

@@ -1,142 +1,159 @@
+"""应用配置：所有配置项均有显式类型、默认值和注释。
+
+取值优先级：进程环境变量 > ``.env`` 文件（默认仓库根目录） > 下方默认值。
+字段名转大写即环境变量名（例如 ``resume_file_dir`` -> ``RESUME_FILE_DIR``）。
+业务配置统一通过 :attr:`Settings.resume`（:class:`ResumeSettings`）读取。
+"""
+
 from __future__ import annotations
 
-import os
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from dotenv import dotenv_values
-from pydantic import Field, PrivateAttr
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-_DEFAULT_ENV_FILE = ".env"
+_DEFAULT_RESUME_FILE_DIR = Path("data/resumes")
 
 
-@lru_cache
-def _dotenv_values_for(path: str) -> dict[str, str]:
-    """Parsed env file for one path; a missing or unreadable file yields nothing."""
-    try:
-        values = dotenv_values(Path(path))
-    except OSError:
-        return {}
-    return {
-        key: value
-        for key, value in values.items()
-        if isinstance(key, str) and isinstance(value, str)
-    }
+class ResumeSettings(BaseModel):
+    """Resume 业务配置（环境变量 ``RESUME_*``），全部有可用默认值。"""
 
+    model_config = ConfigDict(frozen=True)
 
-def _env_file_paths(requested: object, configured: object) -> tuple[str, ...]:
-    """Effective env files of a Settings instance, honouring ``_env_file=None``."""
-    if requested is None:
-        return ()
-    source = configured if requested is ... else requested
-    if source is None:
-        return ()
-    if isinstance(source, (str, Path)):
-        return (str(source),)
-    if isinstance(source, (list, tuple)):
-        return tuple(str(item) for item in source)
-    return ()
-
-
-class BusinessConfig:
-    """Per-business runtime config resolved from the ``<BIZ>_<KEY>`` env convention.
-
-    Business-specific values (MCP URL, DSN, file dir, protocol endpoint, ...) stay out
-    of typed ``Settings`` fields: adding a business never edits platform settings.
-    Precedence: ``os.environ`` > the Settings env file > caller default. A key present
-    with an empty value is returned as ``""`` rather than falling back to the default.
-    """
-
-    __slots__ = ("prefix", "env_files")
-
-    def __init__(self, business_id: str, env_files: tuple[str, ...] = (_DEFAULT_ENV_FILE,)) -> None:
-        self.prefix = f"{business_id.upper()}_"
-        self.env_files = env_files
-
-    def lookup(self, key: str) -> str | None:
-        """The configured value, or ``None`` when this key is genuinely absent."""
-        name = f"{self.prefix}{key.upper()}"
-        if name in os.environ:
-            return os.environ[name]
-        for path in self.env_files:
-            values = _dotenv_values_for(path)
-            if name in values:
-                return values[name]
-        return None
-
-    def get(self, key: str, default: str = "") -> str:
-        found = self.lookup(key)
-        return default if found is None else found
-
-    def get_path(self, key: str, default: Path | None = None) -> Path | None:
-        raw = self.get(key)
-        return Path(raw) if raw else default
+    # 简历 PDF 读写目录：POST /files 上传落盘目录 + 解析允许根目录
+    file_dir: Path = _DEFAULT_RESUME_FILE_DIR
+    # 解析图访问 resume MCP 的网关地址（经 LiteLLM 代理）
+    mcp_url: str = "http://localhost:4000/resume_mcp/mcp"
+    # resume 业务库 DSN（仅 resume-mcp 进程读写）
+    database_url: str = "postgresql://admin:123456@localhost:5432/resumes"
+    # resume-mcp 独立进程监听地址/端口
+    mcp_host: str = "127.0.0.1"
+    mcp_port: int = 8002
+    # Supervisor 访问 resume 协议服务器的地址（已解析全局回退）
+    protocol_url: str = "http://localhost:2024"
+    # 异步任务完成回调地址（已解析全局回退）
+    webhook_url: str = "http://localhost:8000/api/webhooks/agent-run"
+    # resume 协议服务器进程监听地址/端口
+    protocol_server_host: str = "127.0.0.1"
+    protocol_server_port: int = 2024
 
 
 class Settings(BaseSettings):
-    """Application runtime settings; container and provider settings live elsewhere."""
+    """平台与当前业务运行配置，按类别分组；所有字段有默认值。"""
 
     model_config = SettingsConfigDict(
-        env_file=_DEFAULT_ENV_FILE,
+        env_file=".env",
         env_file_encoding="utf-8",
         extra="ignore",
+        case_sensitive=False,
     )
 
-    # pydantic-settings consumes ``_env_file`` without recording it on the instance;
-    # store the effective paths so BusinessConfig reads the same env file and tests
-    # using Settings(_env_file=None) stay hermetic.
-    _env_files: tuple[str, ...] = PrivateAttr(default=())
-
-    def __init__(self, **values: Any) -> None:
-        requested = values.get("_env_file", ...)
-        super().__init__(**values)
-        object.__setattr__(
-            self,
-            "_env_files",
-            _env_file_paths(requested, self.model_config["env_file"]),
-        )
-
-    # Model gateway
+    # ======================== 1. 模型接入（Agent -> LiteLLM） ========================
+    # 模型别名，须在 config/litellm/config.yaml 中定义
     openai_model: str = "qwen-27b"
+    # Agent 访问 LiteLLM 的 OpenAI 兼容地址
     openai_base_url: str = "http://localhost:4000/v1"
+    # Agent 访问 LiteLLM 的 Bearer key，需与 LITELLM_MASTER_KEY 一致
     litellm_master_key: str = "local-dev-master-key-change-this"
-    # Ollama qwen3 thinking mode empties content for tool-calling requests; when True,
-    # ChatOpenAI sends extra_body={"think": False} explicitly.
+    # true 关闭 qwen3 思考模式，避免带 tools 请求正文为空
     model_disable_thinking: bool = True
 
-    # API authentication
+    # ======================== 2. API 服务（FastAPI / AG-UI） ========================
+    # /agent 与 /files 的可选 Bearer token；留空不鉴权（共享环境必须设置）
     agui_api_key: str = ""
-    agui_allowed_origins: str = "*"
+    # 允许的浏览器跨域来源，逗号分隔；"*" 允许全部
+    agui_allowed_origins: str = "http://localhost:4173"
 
-    # Comma-separated business ids to enable; "*" enables all registered businesses.
-    # Business-specific config lives in the <BIZ>_<KEY> env namespace (BusinessConfig).
+    # ======================== 3. Agent 运行与业务开关 ========================
+    # 启用的业务 id（对应 subagents/<biz>），逗号分隔；* 表示全部
     enabled_subagents: str = "*"
-
-    # Agent platform persistence
-    database_url: str = "postgresql://admin:123456@localhost:5432/agent_platform"
-
-    # Agent Protocol server: each instance hosts one async subagent graph_id.
-    protocol_graph_id: str = ""
-    protocol_server_host: str = "127.0.0.1"
-    protocol_server_port: int = Field(default=2024, gt=0)
-    protocol_api_key: str = ""
-    # Supervisor-side default endpoint; per-business override is <BIZ>_PROTOCOL_URL.
-    agent_protocol_url: str = "http://localhost:2024"
-
-    # DeepAgents supervisors run nested graphs in one recursion budget (default 25).
+    # 嵌套 subagent 共用 LangGraph 递归预算（LangGraph 默认 25 偏小）
     agent_recursion_limit: int = Field(default=60, gt=0)
 
-    def business(self, business_id: str) -> BusinessConfig:
-        """Accessor for this business's ``<BIZ>_<KEY>`` env entries."""
-        return BusinessConfig(business_id, self._env_files)
+    # ======================== 4. 平台数据库（agent_platform） ========================
+    # 平台库 DSN：checkpoint、Store、protocol_threads / protocol_runs
+    database_url: str = "postgresql://admin:123456@localhost:5432/agent_platform"
+
+    # ======================== 5. Agent Protocol 与任务回调 ========================
+    # 所有业务协议服务器默认监听地址（单业务可用 RESUME_PROTOCOL_SERVER_* 覆盖）
+    protocol_server_host: str = "127.0.0.1"
+    protocol_server_port: int = Field(default=2024, gt=0)
+    # 协议服务器接口与回调鉴权 token；非空时要求 Authorization: Bearer <key>
+    protocol_api_key: str = ""
+    # Supervisor 连接异步 subagent 的默认协议地址
+    agent_protocol_url: str = "http://localhost:2024"
+    # 异步任务完成（success/error/cancelled）后协议服务器回调的默认地址
+    agent_webhook_url: str = "http://localhost:8000/api/webhooks/agent-run"
+
+    # ======================== 6. Resume 业务（环境变量 RESUME_*） ========================
+    # 简历 PDF 读写目录：上传落盘 + 解析根目录；相对路径基于进程工作目录
+    resume_file_dir: Path = _DEFAULT_RESUME_FILE_DIR
+    # 解析图调用 resume MCP 的网关地址（经 LiteLLM MCP 代理）
+    resume_mcp_url: str = "http://localhost:4000/resume_mcp/mcp"
+    # resume 业务库 DSN（仅 resume-mcp 进程读写）
+    resume_database_url: str = "postgresql://admin:123456@localhost:5432/resumes"
+    # resume-mcp 独立进程监听地址/端口
+    resume_mcp_host: str = "127.0.0.1"
+    resume_mcp_port: int = Field(default=8002, gt=0)
+    # Supervisor 访问 resume 协议服务器的地址；留空则使用 AGENT_PROTOCOL_URL
+    resume_protocol_url: str = ""
+    # resume 异步任务完成回调地址；留空则使用 AGENT_WEBHOOK_URL
+    resume_webhook_url: str = ""
+    # resume 协议服务器进程监听地址/端口
+    resume_protocol_server_host: str = "127.0.0.1"
+    resume_protocol_server_port: int = Field(default=2024, gt=0)
+
+    @field_validator("resume_file_dir", mode="before")
+    @classmethod
+    def _default_resume_file_dir(cls, value: Any) -> Any:
+        """空白的 RESUME_FILE_DIR 回退为默认目录，避免生成当前目录。"""
+        if value is None or (isinstance(value, str) and not value.strip()):
+            return _DEFAULT_RESUME_FILE_DIR
+        return value
+
+    @property
+    def resume(self) -> ResumeSettings:
+        """Resume 业务的完整配置（已处理全局协议/回调地址回退）。"""
+        return ResumeSettings(
+            file_dir=self.resume_file_dir,
+            mcp_url=self.resume_mcp_url,
+            database_url=self.resume_database_url,
+            mcp_host=self.resume_mcp_host,
+            mcp_port=self.resume_mcp_port,
+            protocol_url=self.business_protocol_url("resume"),
+            webhook_url=self.business_webhook_url("resume"),
+            protocol_server_host=self.resume_protocol_server_host,
+            protocol_server_port=self.resume_protocol_server_port,
+        )
 
     def business_protocol_url(self, business_id: str) -> str:
-        """Protocol endpoint for one business: ``<BIZ>_PROTOCOL_URL`` > ``AGENT_PROTOCOL_URL``."""
-        return self.business(business_id).get("protocol_url") or self.agent_protocol_url
+        """业务协议地址：resume 用 ``RESUME_PROTOCOL_URL``，为空回退 ``AGENT_PROTOCOL_URL``。"""
+        if business_id == "resume":
+            return self.resume_protocol_url or self.agent_protocol_url
+        return self.agent_protocol_url
+
+    def business_webhook_url(self, business_id: str) -> str:
+        """业务回调地址：resume 用 ``RESUME_WEBHOOK_URL``，为空回退 ``AGENT_WEBHOOK_URL``。"""
+        if business_id == "resume":
+            return self.resume_webhook_url or self.agent_webhook_url
+        return self.agent_webhook_url
+
+    def business_file_dir(self, business_id: str) -> Path:
+        """业务文件目录：目前 resume 返回 ``RESUME_FILE_DIR``。"""
+        if business_id == "resume":
+            return self.resume_file_dir
+        raise LookupError(f"No file directory configured for business {business_id!r}.")
+
+    def protocol_server_bind(self, business_id: str) -> tuple[str, int]:
+        """业务协议服务器监听地址/端口；单业务配置优先于全局默认。"""
+        if business_id == "resume":
+            return self.resume_protocol_server_host, self.resume_protocol_server_port
+        return self.protocol_server_host, self.protocol_server_port
 
 
 @lru_cache
 def get_settings() -> Settings:
+    """返回进程级配置单例（修改 .env 后需重启进程）。"""
     return Settings()

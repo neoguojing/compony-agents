@@ -107,16 +107,16 @@ return create_deep_agent(model=model, system_prompt=MAIN_AGENT_PROMPT,
 
 ## 5. 异步侧：协议服务器如何认识这些 graph
 
-协议服务与业务类解耦：`protocol_server/servers/` 为每个 async subagent 的 `graph_id` 提供独立服务器定义（`ResumePdfParseServer` 等），`protocol_server/server.py` 的 `build_production_app(graph_id)` 只加载对应 `graph_id` 的那一个 handler：
+协议服务与业务类解耦：`protocol_server/interface.py`/`server.py` 提供公共接口与通用端点；`protocol_server/servers/` 为每个业务提供独立服务器模块与进程入口（`ResumePdfParseServer` 等），`protocol_server/servers/__init__.py` 的 `SERVERS` 仅做执行层 `graph_id` 登记（懒加载，避免进程启动时导入其他业务）：
 
 ```python
 server = get_server(graph_id)               # protocol_server/servers/__init__.py
-handler = server.build_handler(model, resources.checkpointer, settings)
-# 一个进程只托管一个 graph_id；assistant_id 必须等于它
-python -m compony_agents.protocol_server resume.pdf_parse   # 或 PROTOCOL_GRAPH_ID=resume.pdf_parse
+handler = server.create_handler(model, resources.checkpointer, settings)
+# 一个业务进程只托管自己的 graph_id；assistant_id 必须等于它
+python -m compony_agents.protocol_server.servers.resume_pdf_parse
 ```
 
-Supervisor 的 `start_async_task(graph_id=...)` → POST `/threads/{id}/runs`（`assistant_id=graph_id`）→ 该实例的 handler 执行对应异步图。新增 async subagent 时在 `protocol_server/servers/__init__.py` 登记其服务器定义并部署独立进程；业务类只声明 `async_subagents`，不创建协议服务。
+Supervisor 的 `start_async_task(graph_id=...)` → POST `/threads/{id}/runs`（`assistant_id=graph_id`）→ 该业务进程的 handler 执行对应异步图。新增 async subagent 时提供独立 server 模块入口并在 `protocol_server/servers/__init__.py` 登记，Compose 增加独立服务块；业务类只声明 `async_subagents`，不创建协议服务。
 
 ## 6. 验证清单（每个新业务照做）
 

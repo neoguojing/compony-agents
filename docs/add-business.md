@@ -108,7 +108,7 @@ BUSINESS_REGISTRY = BusinessRegistry(BUSINESS_CLASSES)  # 工厂：实例化 + �
 
 ## 5. 每业务一个 Agent Protocol server
 
-每个 AsyncSubAgent 对应 `protocol_server/servers/` 中一个独立服务器定义（按 `graph_id` 登记；如 `ResumePdfParseServer`），并部署为独立进程：`PROTOCOL_GRAPH_ID=talent.screen`（或 CLI 参数 `python -m compony_agents.protocol_server talent.screen`）。Compose 为每个 async subagent 复制一个 `agent-server` 服务块（同镜像，不同 `PROTOCOL_GRAPH_ID`/端口，见 compose 中 `agent-server` 的注释）；Supervisor 端通过 `TALENT_PROTOCOL_URL` 或 `AGENT_PROTOCOL_URL` 配置该实例 URL。详见 [protocol-server-guide.md](./protocol-server-guide.md)。
+每个业务在 `protocol_server/servers/` 中拥有独立的服务器模块（按 `graph_id` 在 `SERVERS` 登记；如 `resume_pdf_parse.py`），并提供该业务专属的进程入口（模块内 `main()` + `if __name__ == "__main__"`，启动命令 `python -m compony_agents.protocol_server.servers.<module>`）。Compose 为每个业务复制一个协议服务器服务块（同镜像，独立服务名/命令/端口，参考 `resume-agent-server`）；Supervisor 端通过 `TALENT_PROTOCOL_URL` 或 `AGENT_PROTOCOL_URL` 配置该业务协议服务器 URL。详见 [protocol-server-guide.md](./protocol-server-guide.md)。
 
 ## 6. 启动与验证清单
 
@@ -116,11 +116,11 @@ BUSINESS_REGISTRY = BusinessRegistry(BUSINESS_CLASSES)  # 工厂：实例化 + �
 2. `make check`（含 `tests/test_business.py` 与 `tests/test_subagents_registry.py` 的业务 surface 契约测试——新业务会被自动遍历校验）。
 3. 起服务后 `GET /agents`：按所选模式检查同步 `agents` 或异步 `async_subagents`。
 4. `make run-resume-mcp` 式启动新业务 MCP 后，用 MCP 客户端经 LiteLLM 代理调一个工具（新业务需在 litellm config 添加上游）。
-5. `python -m compony_agents.protocol_server talent.screen` 后 `POST /threads` + `POST /threads/{id}/runs`（assistant_id=graph_id）跑通一次真实执行。
+5. `python -m compony_agents.protocol_server.servers.<module>` 后 `POST /threads` + `POST /threads/{id}/runs`（assistant_id=graph_id）跑通一次真实执行。
 6. 端到端：`/agent` 里验证该业务唯一的注册模式（同步委派或异步任务）。
 
 ## 7. 语义边界（与官方文档对齐）
 
 - 同步业务使用 deepagents 原生 `SubAgent`（声明式）或 `CompiledSubAgent`（本地编译 graph，可包装任意 LangGraph workflow），父图内执行、无独立部署；异步业务不注册同步入口。
-- 异步走官方 `AsyncSubAgent` + Agent Protocol server（本仓库自建实现 `protocol_server/`，非 LangGraph Platform 商业组件；每个 async subagent 一个独立实例）。run 生命周期 pending→running→success/error/cancelled，持久化在 `agent_platform.protocol_threads/protocol_runs`。
+- 异步走官方 `AsyncSubAgent` + Agent Protocol server（本仓库自建实现 `protocol_server/`，非 LangGraph Platform 商业组件；每个业务一个独立进程/实例）。run 生命周期 pending→running→success/error/cancelled，持久化在 `agent_platform.protocol_threads/protocol_runs`。
 - 业务内的多步骤/批量并发逻辑由该业务自己的 LangGraph workflow 或 subagent 实现，平台不要求专门的执行模式声明。

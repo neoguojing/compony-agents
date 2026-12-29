@@ -10,8 +10,6 @@ from compony_agents.settings import get_settings
 from compony_agents.subagents.resume.mcp.store import PostgresResumeStore
 from compony_agents.subagents.resume.models import ResumeCreate, ResumeUpdate
 
-DEFAULT_DATABASE_URL = "postgresql://admin:123456@localhost:5432/resumes"
-
 
 @lru_cache(maxsize=4)
 def _store_for_dsn(dsn: str) -> PostgresResumeStore:
@@ -20,8 +18,7 @@ def _store_for_dsn(dsn: str) -> PostgresResumeStore:
 
 def _store() -> PostgresResumeStore:
     settings = get_settings()
-    dsn = settings.business("resume").get("database_url", DEFAULT_DATABASE_URL)
-    return _store_for_dsn(dsn)
+    return _store_for_dsn(settings.resume.database_url)
 
 
 def create_resume(resume: ResumeCreate) -> dict[str, Any]:
@@ -80,10 +77,10 @@ mcp = build_server()
 
 
 if __name__ == "__main__":
-    config = get_settings().business("resume")
+    config = get_settings().resume
     mcp.run(
         transport="streamable-http",
-        host=config.get("mcp_host", "0.0.0.0"),
-        port=int(config.get("mcp_port", "8002")),
+        host=config.mcp_host,
+        port=config.mcp_port,
         stateless_http=True,
     )

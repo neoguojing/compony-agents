@@ -6,7 +6,7 @@
 
 ```text
 curl → POST /agent (AG-UI SSE)
-     → Supervisor(app) → start_async_task → agent-server(协议服务器)
+     → Supervisor(app) → start_async_task → resume-agent-server(协议服务器)
      → PDF Workflow(check → 提取/OCR → LLM 抽取 → 校验 → 保存)
      → LiteLLM(:4000 模型) → resume-mcp(独立业务 MCP 服务) → PostgreSQL(resumes)；run 状态 → agent_platform(protocol_threads/protocol_runs)
 ```
@@ -21,7 +21,7 @@ curl → POST /agent (AG-UI SSE)
 
 ```bash
 cp .env.example .env          # 已有 .env 时跳过
-docker compose up --build -d  # app / resume-mcp / agent-server / litellm / postgres
+docker compose up --build -d  # app / resume-mcp / resume-agent-server / litellm / postgres
 docker compose ps             # 等待所有服务 healthy
 ```
 
@@ -34,13 +34,13 @@ curl -fsS http://localhost:8000/agents | python3 -m json.tool   # 查看 async_s
 
 配置了 `AGUI_API_KEY` 时,后续所有 `/agent` 请求都要加 `-H "Authorization: Bearer <AGUI_API_KEY>"`。
 
-> 注意:`resume-mcp`、`agent-server` 与 `app` 使用同一运行时镜像，但由各服务的 Compose `command` 启动不同模块（MCP、Protocol server、API）；这些命令会覆盖 Dockerfile 的默认 API `CMD`。若改过 `docker/app/Dockerfile`(OCR 需要镜像内的 tesseract),先 `docker compose build app` 再 up。
+> 注意:`resume-mcp`、`resume-agent-server` 与 `app` 使用同一运行时镜像，但由各服务的 Compose `command` 启动不同模块（MCP、业务 Protocol server、API）；这些命令会覆盖 Dockerfile 的默认 API `CMD`。若改过 `docker/app/Dockerfile`(OCR 需要镜像内的 tesseract),先 `docker compose build app` 再 up。
 
 ## 3. 准备测试 PDF
 
 ### 3.1 放置文件(关键:路径必须是容器内路径)
 
-Compose 把宿主机 `./data/resumes/`(`RESUME_HOST_FILE_DIR`)只读挂载进 app 和 agent-server 的 `/var/lib/compony-agents/resumes/`(`RESUME_FILE_DIR`)。API 消息里的文件路径必须写**容器内路径**,且只能位于该目录内(越界会被 `check_file` 拒绝):
+Compose 把宿主机 `./data/resumes/`(`RESUME_HOST_FILE_DIR`)挂载进 app（可写，供 `POST /files` 上传）和 resume-agent-server（只读）的 `/var/lib/compony-agents/resumes/`(`RESUME_FILE_DIR`)。API 消息里的文件路径必须写**容器内路径**,且只能位于该目录内(越界会被 `check_file` 拒绝):
 
 ```bash
 mkdir -p data/resumes
@@ -48,7 +48,14 @@ cp /path/to/真实简历.pdf data/resumes/cv.pdf
 # 容器内路径即 /var/lib/compony-agents/resumes/cv.pdf
 ```
 
-系统当前没有 HTTP 上传接口,放文件进目录就是部署者的"上传"方式。
+也可通过 `POST /files` 上传（见 [接口文档 app.md](./api/app.md)）：
+
+```bash
+curl -fsS -X POST http://localhost:8000/files -F "file=@data/resumes/cv.pdf"
+# 返回的 file_path 即容器内路径，例如 /var/lib/compony-agents/resumes/cv-3f2a9c1b8d4e.pdf
+```
+
+或直接把文件放入宿主机目录。
 
 ### 3.2 生成各类夹具(可选)
 
@@ -93,7 +100,7 @@ open("data/resumes/fake.pdf", "wb").write(b"not a pdf at all")
 
 ## 5. 调用 API:异步后台任务(resume.pdf_parse)
 
-长任务走 deepagents 原生 AsyncSubAgent:Supervisor 用 `start_async_task` 把 run 提交到 `resume.pdf_parse` 专属的 Agent Protocol server(`agent-server`,即 `compony_agents.protocol_server`,assistant_id=graph_id),立即拿到 task id;`check_async_task` 查询。
+长任务走 deepagents 原生 AsyncSubAgent:Supervisor 用 `start_async_task` 把 run 提交到 `resume.pdf_parse` 专属的 Agent Protocol server(`resume-agent-server`,即 `compony_agents.protocol_server.servers.resume_pdf_parse`,assistant_id=graph_id),立即拿到 task id;`check_async_task` 查询。
 
 ```bash
 curl -N -s http://localhost:8000/agent \
@@ -146,9 +153,9 @@ curl -N -s http://localhost:8000/agent \
 | 坏 PDF | `.../fake.pdf`(无 `%PDF-` 魔数) | 报错 `File is not a valid PDF` |
 | 无效字段文本 | 解析一份与简历无关的乱码 PDF | `status=needs_review`;LLM 最多调用 3 次(初次 + 2 次定向重试),`resumes` 表无新记录 |
 | 扫描 PDF | `.../scan.pdf` | 异步解析自动 OCR,结果 `"ocr_used": true` |
-| run 失败排查 | 协议 run 到达 `error` | `protocol_runs.error` 带 `type(error): message`;`docker compose logs agent-server` 看 traceback |
+| run 失败排查 | 协议 run 到达 `error` | `protocol_runs.error` 带 `type(error): message`;`docker compose logs resume-agent-server` 看 traceback |
 
-agent-server 侧异常查看:`docker compose logs -f agent-server`(graph 异常写入 `protocol_runs.error`)。
+resume-agent-server 侧异常查看:`docker compose logs -f resume-agent-server`(graph 异常写入 `protocol_runs.error`)。
 
 ## 7. 不启动全栈的补充测试
 
@@ -166,7 +173,7 @@ uv run --extra dev pytest tests/test_pdf_parser.py tests/test_pdf_parser_real.py
 # DATABASE_URL 默认已指向 localhost:5432(先按 develop.md §3 起本机 PostgreSQL);
 # .env 另设 RESUME_FILE_DIR=<本机绝对路径>/data/resumes、RESUME_MCP_URL 指向可访问的 MCP
 make run          # 终端 1:API :8000
-make run-protocol-server   # 终端 2:后台任务协议服务器(默认 GRAPH_ID=resume.pdf_parse,测第 5 节需要)
+make run-protocol-server   # 终端 2:resume 业务协议服务器(默认 PROTOCOL_SERVER=resume_pdf_parse,测第 5 节需要)
 make run-resume-mcp      # 终端 3:resume 业务 MCP 服务(后台解析入库需要)
 ```
 
@@ -174,7 +181,7 @@ make run-resume-mcp      # 终端 3:resume 业务 MCP 服务(后台解析入库�
 
 ## 8. 验收清单
 
-- [ ] `/healthz`、`/agents`、`agent-server:/ok`、resume-mcp 端口存活正常；resume 的异步任务 `resume-async-pdf-parse` 已注册且没有同步 agent
+- [ ] `/healthz`、`/agents`、`resume-agent-server:/ok`、resume-mcp 端口存活正常；resume 的异步任务 `resume-async-pdf-parse` 已注册且没有同步 agent
 - [ ] 文字 PDF 异步解析:`status=saved`,`ocr_used=false`,数据库可查到简历
 - [ ] 扫描 PDF:自动 OCR,`ocr_used=true`,落库
 - [ ] 异步任务:`start_async_task` 立即返回;run 状态 pending → running → success;`check_async_task` 可查结果;`protocol_runs` 表同步
@@ -186,9 +193,9 @@ make run-resume-mcp      # 终端 3:resume 业务 MCP 服务(后台解析入库�
 
 | 现象 | 处理 |
 | --- | --- |
-| run 一直 `pending` | agent-server 未启动或不健康:`docker compose ps`、`logs agent-server`;确认 `DATABASE_URL` 已配置 |
+| run 一直 `pending` | resume-agent-server 未启动或不健康:`docker compose ps`、`logs resume-agent-server`;确认 `DATABASE_URL` 已配置 |
 | OCR 报错 / 结果为空 | 镜像缺 tesseract(旧镜像):`docker compose build app` 重建;中文需 `ocr_language="chi_sim"` |
 | `/agent` 返回 401 | 未带 `Authorization: Bearer <AGUI_API_KEY>` |
 | 模型无响应 | Ollama 未启动或未拉 `qwen3.8:27b`;`logs litellm` 查上游错误 |
 | `file_path` 被拒 | 使用了宿主机路径。容器内路径是 `/var/lib/compony-agents/resumes/...` |
-| 重启后任务丢失上下文 | 确认 app/agent-server 都配置了同一 `DATABASE_URL`(内存后端不持久) |
+| 重启后任务丢失上下文 | 确认 app/resume-agent-server 都配置了同一 `DATABASE_URL`(内存后端不持久) |

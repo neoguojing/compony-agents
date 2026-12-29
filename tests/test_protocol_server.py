@@ -1,6 +1,11 @@
 import asyncio
+import importlib
+import os
+import subprocess
+import sys
 import time
 from contextlib import contextmanager
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -232,14 +237,20 @@ def test_extract_user_payload_shapes() -> None:
 
 
 def test_registered_servers_cover_declared_async_subagents() -> None:
-    from compony_agents.protocol_server.servers import SERVERS, get_server
+    from compony_agents.protocol_server.interface import SubagentServer
+    from compony_agents.protocol_server.servers import (
+        get_server,
+        registered_graph_ids,
+    )
     from compony_agents.subagents.resume.business import ResumeBusiness
 
     declared = {entry["graph_id"] for entry in ResumeBusiness().async_subagents}
-    assert declared <= set(SERVERS)
+    assert declared <= registered_graph_ids()
     server = get_server("resume.pdf_parse")
+    assert isinstance(server, SubagentServer)
     assert server.graph_id == "resume.pdf_parse"
-    assert callable(server.build_handler)
+    assert server.business_id == "resume"
+    assert callable(server.create_handler)
 
 
 def test_unknown_protocol_server_graph_id_is_rejected() -> None:
@@ -247,6 +258,62 @@ def test_unknown_protocol_server_graph_id_is_rejected() -> None:
 
     with pytest.raises(LookupError, match="Unknown protocol server graph_id"):
         get_server("ghost.graph")
+
+
+def test_each_business_server_module_has_its_own_process_entrypoint() -> None:
+    from compony_agents.protocol_server.servers import SERVERS
+
+    for target in SERVERS.values():
+        module_name = target.split(":", 1)[0]
+        module = importlib.import_module(module_name)
+        assert callable(module.main)
+
+
+def test_shared_protocol_entrypoint_refuses_to_start() -> None:
+    src = str(Path(__file__).resolve().parents[1] / "src")
+    env = {**os.environ, "PYTHONPATH": f"{src}{os.pathsep}{os.environ.get('PYTHONPATH', '')}"}
+    result = subprocess.run(
+        [sys.executable, "-m", "compony_agents.protocol_server"],
+        capture_output=True,
+        text=True,
+        env=env,
+        check=False,
+    )
+    assert result.returncode != 0
+    assert "compony_agents.protocol_server.servers.resume_pdf_parse" in result.stderr
+
+
+def test_protocol_bind_prefers_business_namespace(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pydantic import ValidationError
+
+    from compony_agents.protocol_server.server import resolve_server_bind
+    from compony_agents.protocol_server.servers import get_server
+    from compony_agents.settings import Settings
+
+    monkeypatch.delenv("RESUME_PROTOCOL_SERVER_HOST", raising=False)
+    monkeypatch.delenv("RESUME_PROTOCOL_SERVER_PORT", raising=False)
+    server = get_server("resume.pdf_parse")
+    settings = Settings(
+        _env_file=None,
+        protocol_server_host="127.0.0.1",
+        protocol_server_port=2024,
+    )
+    assert resolve_server_bind(server, settings) == ("127.0.0.1", 2024)
+
+    monkeypatch.setenv("RESUME_PROTOCOL_SERVER_HOST", "0.0.0.0")
+    monkeypatch.setenv("RESUME_PROTOCOL_SERVER_PORT", "2030")
+    namespaced = Settings(
+        _env_file=None,
+        protocol_server_host="127.0.0.1",
+        protocol_server_port=2024,
+    )
+    assert resolve_server_bind(server, namespaced) == ("0.0.0.0", 2030)
+
+    monkeypatch.setenv("RESUME_PROTOCOL_SERVER_PORT", "not-a-port")
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None)
 
 
 def test_resume_pdf_parse_server_builds_graph_and_runs_handler(
@@ -269,17 +336,15 @@ def test_resume_pdf_parse_server_builds_graph_and_runs_handler(
         calls["graph_kwargs"] = kwargs
         return FakeGraph()
 
-    class FakeBusinessConfig:
-        def get_path(self, key: str) -> Any:
-            return f"/var/lib/{key}"
+    from pathlib import Path
 
     monkeypatch.setattr(server_module, "create_resume_parser_graph", fake_create_graph)
-    settings = SimpleNamespace(business=lambda _biz: FakeBusinessConfig())
+    settings = SimpleNamespace(resume=SimpleNamespace(file_dir=Path("/var/lib/file_dir")))
     server = get_server("resume.pdf_parse")
-    assert isinstance(server.create_handler.__self__, ResumePdfParseServer)
+    assert isinstance(server, ResumePdfParseServer)
 
     model = object()
-    handler = server.build_handler(model, None, settings)  # type: ignore[arg-type]
+    handler = server.create_handler(model, None, settings)  # type: ignore[arg-type]
 
     result = asyncio.run(handler({"file_path": "/resumes/cv.pdf"}, "thread-1"))
 
@@ -287,7 +352,7 @@ def test_resume_pdf_parse_server_builds_graph_and_runs_handler(
     assert calls["graph_kwargs"] == {
         "model": model,
         "checkpointer": None,
-        "allowed_file_root": "/var/lib/file_dir",
+        "allowed_file_root": Path("/var/lib/file_dir"),
     }
     assert calls["invoke"] == (
         {"file_path": "/resumes/cv.pdf"},
@@ -296,3 +361,172 @@ def test_resume_pdf_parse_server_builds_graph_and_runs_handler(
 
     with pytest.raises(ValueError, match="requires a file_path"):
         asyncio.run(handler({}, "thread-2"))
+
+
+def _wait_for(predicate: Any, *, timeout: float = 5.0) -> None:
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if predicate():
+            return
+        time.sleep(0.02)
+    raise AssertionError("condition was not met before timeout")
+
+
+def test_run_success_posts_webhook_callback(monkeypatch: pytest.MonkeyPatch) -> None:
+    import compony_agents.protocol_server.server as server_module
+
+    calls: list[tuple[str, dict[str, Any], str]] = []
+
+    async def fake_post(
+        webhook: str,
+        payload: dict[str, Any],
+        *,
+        api_key: str = "",
+        timeout: float = 0.0,
+    ) -> None:
+        calls.append((webhook, payload, api_key))
+
+    monkeypatch.setattr(server_module, "post_webhook", fake_post)
+    store = InMemoryStore()
+    with _client(store, "resume.pdf_parse", _echo, api_key="secret") as client:
+        client.headers["Authorization"] = "Bearer secret"
+        thread_id = client.post("/threads").json()["thread_id"]
+        run = client.post(
+            f"/threads/{thread_id}/runs",
+            json={
+                "assistant_id": "resume.pdf_parse",
+                "input": {"messages": [{"role": "user", "content": "/data/cv.pdf"}]},
+                "webhook": "http://api.test/api/webhooks/agent-run",
+                "config": {"configurable": {"deepagents_parent": {"thread_id": "parent-thread-1"}}},
+            },
+        ).json()
+        _wait_for_status(client, thread_id, run["run_id"], "success")
+        _wait_for(lambda: len(calls) == 1)
+
+    webhook, payload, api_key = calls[0]
+    assert webhook == "http://api.test/api/webhooks/agent-run"
+    assert api_key == "secret"
+    assert payload == {
+        "event": "agent.run.finished",
+        "run_id": run["run_id"],
+        "thread_id": thread_id,
+        "assistant_id": "resume.pdf_parse",
+        "status": "success",
+        "result": {"echo": {"file_path": "/data/cv.pdf"}, "thread_id": thread_id},
+        "error": None,
+        "parent_thread_id": "parent-thread-1",
+    }
+
+
+def test_run_error_posts_webhook_with_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    import compony_agents.protocol_server.server as server_module
+
+    calls: list[dict[str, Any]] = []
+
+    async def fake_post(
+        webhook: str,
+        payload: dict[str, Any],
+        *,
+        api_key: str = "",
+        timeout: float = 0.0,
+    ) -> None:
+        calls.append(payload)
+
+    monkeypatch.setattr(server_module, "post_webhook", fake_post)
+    store = InMemoryStore()
+    with _client(store, "bad", _boom) as client:
+        thread_id = client.post("/threads").json()["thread_id"]
+        run = client.post(
+            f"/threads/{thread_id}/runs",
+            json={
+                "assistant_id": "bad",
+                "input": {"messages": [{"role": "user", "content": "x"}]},
+                "webhook": "http://api.test/api/webhooks/agent-run",
+                "metadata": {"parent_thread_id": "parent-from-meta"},
+            },
+        ).json()
+        _wait_for_status(client, thread_id, run["run_id"], "error")
+        _wait_for(lambda: len(calls) == 1)
+
+    payload = calls[0]
+    assert payload["status"] == "error"
+    assert payload["result"] is None
+    assert "RuntimeError: graph exploded" in payload["error"]
+    assert payload["parent_thread_id"] == "parent-from-meta"
+
+
+def test_run_without_webhook_skips_callback(monkeypatch: pytest.MonkeyPatch) -> None:
+    import compony_agents.protocol_server.server as server_module
+
+    calls: list[Any] = []
+
+    async def fake_post(*args: Any, **kwargs: Any) -> None:
+        calls.append((args, kwargs))
+
+    monkeypatch.setattr(server_module, "post_webhook", fake_post)
+    store = InMemoryStore()
+    with _client(store, "resume.pdf_parse", _echo) as client:
+        thread_id = client.post("/threads").json()["thread_id"]
+        run = client.post(
+            f"/threads/{thread_id}/runs",
+            json={
+                "assistant_id": "resume.pdf_parse",
+                "input": {"messages": [{"role": "user", "content": "go"}]},
+            },
+        ).json()
+        _wait_for_status(client, thread_id, run["run_id"], "success")
+    assert calls == []
+
+
+def test_run_rejects_invalid_webhook_without_creating_run() -> None:
+    store = InMemoryStore()
+    with _client(store, "resume.pdf_parse", _echo) as client:
+        thread_id = client.post("/threads").json()["thread_id"]
+        response = client.post(
+            f"/threads/{thread_id}/runs",
+            json={
+                "assistant_id": "resume.pdf_parse",
+                "input": {"messages": [{"role": "user", "content": "go"}]},
+                "webhook": "ftp://invalid.example/hook",
+            },
+        )
+    assert response.status_code == 400
+    assert "Invalid webhook URL" in response.json()["detail"]
+    assert store.runs == {}
+    assert store.threads[thread_id]["messages"] == []
+
+
+def test_cancelled_run_posts_webhook_callback(monkeypatch: pytest.MonkeyPatch) -> None:
+    import compony_agents.protocol_server.server as server_module
+
+    calls: list[dict[str, Any]] = []
+
+    async def fake_post(
+        webhook: str,
+        payload: dict[str, Any],
+        *,
+        api_key: str = "",
+        timeout: float = 0.0,
+    ) -> None:
+        calls.append(payload)
+
+    monkeypatch.setattr(server_module, "post_webhook", fake_post)
+    store = InMemoryStore()
+    with _client(store, "slow", _hang) as client:
+        thread_id = client.post("/threads").json()["thread_id"]
+        run = client.post(
+            f"/threads/{thread_id}/runs",
+            json={
+                "assistant_id": "slow",
+                "input": {"messages": [{"role": "user", "content": "go"}]},
+                "webhook": "http://api.test/api/webhooks/agent-run",
+            },
+        ).json()
+        _wait_for_status(client, thread_id, run["run_id"], "running")
+        cancelled = client.post(f"/threads/{thread_id}/runs/{run['run_id']}/cancel").json()
+        assert cancelled["status"] == "cancelled"
+        _wait_for(lambda: len(calls) == 1)
+
+    assert calls[0]["status"] == "cancelled"
+    assert calls[0]["result"] is None
+    assert calls[0]["error"] is None

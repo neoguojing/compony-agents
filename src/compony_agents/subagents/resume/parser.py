@@ -24,11 +24,9 @@ from compony_agents.subagents.resume.pdf_parser.workflow import (
 )
 from compony_agents.subagents.resume.validation import validate_resume_business_rules
 
-DEFAULT_MCP_URL = "http://localhost:4000/resume_mcp/mcp"
-
 
 def _resume_mcp_url(settings: Settings) -> str:
-    return settings.business("resume").get("mcp_url", DEFAULT_MCP_URL)
+    return settings.resume.mcp_url
 
 
 class MCPResumeRepository:

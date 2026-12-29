@@ -52,7 +52,7 @@ sequenceDiagram
 flowchart TB
     Client["AG-UI Client"] --> API["FastAPI / AG-UI"]
     API --> Main["Supervisor (create_deep_agent)"]
-    Main -.->|"start/check/cancel_async_task"| Proto["agent-server<br/>(Agent Protocol, 每 async subagent 一实例)"]
+    Main -.->|"start/check/cancel_async_task"| Proto["resume-agent-server<br/>(Agent Protocol, 每业务独立进程)"]
     Main --> AsyncResume["resume-async-pdf-parse"]
     Proto --> Graphs["resume.pdf_parse handler"]
     AsyncResume --> Proto
@@ -77,18 +77,18 @@ flowchart TB
 | `main_agent.py` | Supervisor 组装（仅创建模型/资源并消费 `BusinessRegistry` 聚合的 subagents）。 |
 | `subagents/` | **业务自包含目录**：`business.py`（`Business` 基类）+ `registry.py` 代码注册表 + 每业务一个目录（业务类 `business.py`、`agent.md`、`skills/`、`mcp/` server、领域代码与 LangGraph）。 |
 | `subagents/<biz>/mcp/` | 每业务独立的 MCP 服务（FastMCP + 业务 store），独立进程/独立 compose 服务部署，LiteLLM 按业务配上游。 |
-| `protocol_server/` | 自托管 Agent Protocol server：每个 async subagent 有独立服务器定义（`servers/`，按 `graph_id` 登记）与独立进程/端口，后台 graph 运行；线程/run 持久化到 `agent_platform`。 |
+| `protocol_server/` | 自托管 Agent Protocol server：`interface.py`/`server.py` 提供公共接口与端点框架；每个业务在 `servers/` 下拥有独立服务器模块与独立进程入口（`Settings.protocol_server_bind()`，resume 读 `RESUME_PROTOCOL_SERVER_HOST/PORT`），后台 graph 运行；线程/run 持久化到 `agent_platform`。 |
 | `persistence.py` | 共享 PostgreSQL 资源：async checkpointer（Lazy 代理）、Store、连接池生命周期。 |
 
-> 已删除的旧机制：`config/modules` manifest 层、`domains/` 顶层包、独立部署的 `mcp_servers/` 服务、自研 `workers/` + `platform/tasks` 持久队列。后台任务能力由 AsyncSubAgent + agent-server 承担；业务注册由代码注册表承担。
+> 已删除的旧机制：`config/modules` manifest 层、`domains/` 顶层包、独立部署的 `mcp_servers/` 服务、自研 `workers/` + `platform/tasks` 持久队列。后台任务能力由 AsyncSubAgent + 每业务独立协议服务器承担；业务注册由代码注册表承担。
 
 ## Agent 组装与隔离
 
 1. `subagents/registry.py` 的 `BusinessRegistry` 工厂是唯一业务注册点：实例化 `business_classes`、按 `ENABLED_SUBAGENTS` 过滤启用集合、调用各业务 `create_subagents()` / `create_async_subagents()` 并聚合；未知 id 装配期报错。没有 manifest 动态导入。
 2. 同步业务通过 `Business.subagents`（或覆写 `create_subagents()`）提供 deepagents 原生 `SubAgent` / `CompiledSubAgent` 数组；异步业务提供 `AsyncSubAgent` 数组，两者互斥。
-3. 业务工具通过 `Business` 参数属性/subagent 数组声明；异步任务由 `protocol_server/servers/` 中按 `graph_id` 注册的独立处理器执行，不会因此额外注册一个同步入口。
+3. 业务工具通过 `Business` 参数属性/subagent 数组声明；异步任务由 `protocol_server/servers/` 中按业务独立模块定义、并作为独立进程启动的处理器执行，不会因此额外注册一个同步入口。
 4. 同步业务数组由 `Business.create_subagents(model, checkpointer)` 返回，直接聚合进 Supervisor；需要运行时模型/checkpointer 的 `CompiledSubAgent` 在子类覆写该方法构造。
-5. 异步业务声明 `Business.async_subagents`（`graph_id` = `<biz>.<workflow>`），`BusinessRegistry.aggregate_async_subagents()` 在装配 Supervisor 时注入协议传输字段（`url` 按 `<BIZ>_PROTOCOL_URL > AGENT_PROTOCOL_URL` 解析，headers 合并 `PROTOCOL_API_KEY`）。
+5. 异步业务声明 `Business.async_subagents`（`graph_id` = `<biz>.<workflow>`），`BusinessRegistry.aggregate_async_subagents()` 在装配 Supervisor 时注入协议传输字段（`url` 按 `RESUME_PROTOCOL_URL > AGENT_PROTOCOL_URL` 解析，headers 合并 `PROTOCOL_API_KEY`）。
 6. 工具运行期错误统一 `ToolException` → ToolMessage，不再炸 run；守卫失败（越界/坏文件）返回结构化 `status:"failed"`。
 
 ## Resume 数据流
@@ -99,7 +99,7 @@ flowchart TB
 flowchart LR
     Request["AG-UI request"] --> Supervisor["Supervisor"]
     Supervisor --> AsyncParser["resume-async-pdf-parse"]
-    AsyncParser --> Proto["agent-server run<br/>(assistant_id=graph_id)"]
+    AsyncParser --> Proto["resume-agent-server run<br/>(assistant_id=resume.pdf_parse)"]
     Proto --> PDFGraph["resume.pdf_parse handler<br/>(PDF LangGraph)"]
     PDFGraph --> Check["文件 / PDF 校验"]
     Check --> Extract["文本抽取或 OCR"]
@@ -111,7 +111,7 @@ flowchart LR
 ```
 
 - 简历解析通过 `resume.pdf_parse` 独立协议服务器的 handler 运行；`needs_review` 与守卫失败均以结构化结果返回，不落库、不抛穿 Supervisor。
-- 解析输入来自共享目录，Compose 中 app 与 agent-server 只读挂载；路径越界会被 `check_file` 拒绝。
+- 解析输入来自共享目录，Compose 中 app 与 resume-agent-server 只读挂载；路径越界会被 `check_file` 拒绝。
 
 ### 检索与持久化边界
 
@@ -124,10 +124,10 @@ flowchart LR
 | 项 | 说明 |
 | --- | --- |
 | 提交 | Supervisor 调用 resume 异步 subagent（`start_async_task` 等工具由 deepagents `AsyncSubAgentMiddleware` 注入）。 |
-| 执行 | 每个 async subagent 一个 `agent-server` 进程：启动时按 `PROTOCOL_GRAPH_ID`/CLI 参数从 `protocol_server/servers/` 取唯一 graph handler，`assistant_id` 必须等于该 `graph_id`，`asyncio.create_task` 真取消。 |
+| 执行 | 每个业务一个独立协议服务器进程：入口模块直接实例化本业务 `SubagentServer`（如 `python -m compony_agents.protocol_server.servers.resume_pdf_parse`），`assistant_id` 必须等于该 `graph_id`，`asyncio.create_task` 真取消。 |
 | 状态 | `pending → running → success/error/cancelled`，落 `agent_platform.protocol_threads`（messages/values）与 `protocol_runs`。 |
 | 语义 | run 由协议服务器进程承载，与 API 请求生命周期解耦；重启后 thread/run 状态可查（执行本身不自动重放，at-most-once per run）。 |
-| 部署 | 每个 async subagent 一个独立协议服务器进程（compose 服务块 + `PROTOCOL_GRAPH_ID`）；新增 subagent 复制服务块并登记服务器定义即可。 |
+| 部署 | 每个业务一个独立协议服务器进程/Compose 服务块（如 `resume-agent-server`）；新增业务复制服务块、提供独立入口模块并在 `SERVERS` 登记即可。 |
 
 与官方关系：这是 deepagents `AsyncSubAgent` 契约的**自托管实现**（对齐官方 `examples/async-subagent-server`，持久化换用 PostgreSQL），不是 LangGraph Platform 商业服务器；`langgraph.json` 不需要。
 
@@ -136,7 +136,7 @@ flowchart LR
 ```mermaid
 flowchart LR
     Client["Client"] -->|"AG-UI :8000"| App["app"]
-    Client -->|"Agent Protocol :2024"| Proto["agent-server"]
+    Client -->|"Agent Protocol :2024"| Proto["resume-agent-server"]
     App -->|"Model API / MCP"| LiteLLM["litellm :4000"]
     Proto -->|"Model API / MCP"| LiteLLM
     LiteLLM -->|"MCP HTTP"| MCP["resume-mcp :8002"]
@@ -145,7 +145,7 @@ flowchart LR
     MCP --> ResumeDB[("PostgreSQL: resumes")]
 ```
 
-Compose 角色：`app`（AG-UI/FastAPI）、`agent-server`（每个 async subagent 一个协议服务器实例）、每业务独立的 MCP 服务（如 `resume-mcp`，与 app 同镜像）、`litellm`（模型 + MCP 代理）、`postgres`（两逻辑库单实例，端口仅绑定宿主机 loopback）。
+Compose 角色：`app`（AG-UI/FastAPI）、`<biz>-agent-server`（如 `resume-agent-server`，每业务一个协议服务器进程）、每业务独立的 MCP 服务（如 `resume-mcp`，与 app 同镜像）、`litellm`（模型 + MCP 代理）、`postgres`（两逻辑库单实例，端口仅绑定宿主机 loopback）。
 
 网关/协议服务器自身无业务鉴权，依赖 Compose 内部网络与 LiteLLM 代理层鉴权（`x-litellm-api-key`）；协议服务器可选启用 `PROTOCOL_API_KEY`。生产部署应替换本地凭据并按组织要求保护简历与任务数据。
 

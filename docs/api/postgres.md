@@ -8,7 +8,7 @@
 
 | 消费者 | DSN 环境变量 | 逻辑库 |
 | --- | --- | --- |
-| app / agent-server | `DATABASE_URL` | `agent_platform` |
+| app / 各业务协议服务器 | `DATABASE_URL` | `agent_platform` |
 | resume-mcp（业务 MCP 服务） | `RESUME_DATABASE_URL` | `resumes` |
 
 同一实例、同一账号（`POSTGRES_USER=admin` / `POSTGRES_PASSWORD`，默认值仅限本地开发）。库的创建：`resumes` 由 `POSTGRES_DB` 随容器首建；`agent_platform` 由挂载脚本 `docker/postgres/init/01-create-agent-platform.sql` 创建。healthcheck 为 `pg_isready -U $POSTGRES_USER -d $POSTGRES_DB`（只探测 `resumes`；init 脚本在 healthy 前已执行完）。
@@ -24,6 +24,6 @@
 
 ## 注意
 
-- Compose 网络不做库级隔离：app/agent-server 物理上也能连 `resumes`，靠代码约定不直连；强隔离需独立角色或实例（见 architecture.md）。
+- Compose 网络不做库级隔离：app/各业务协议服务器物理上也能连 `resumes`，靠代码约定不直连；强隔离需独立角色或实例（见 architecture.md）。
 - 数据卷 `resume-postgres-data`；`docker compose down -v` 会删除。旧 volume 不重放 init 脚本，凭据/建库需手工对齐（见 develop.md）。
 - 集成测试用独立 `RESUME_TEST_DATABASE_URL`，勿指向有数据实例。

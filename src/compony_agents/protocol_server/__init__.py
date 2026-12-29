@@ -2,6 +2,7 @@
 
 Implements the minimal endpoint contract that the LangGraph SDK (used by
 ``AsyncSubAgentMiddleware``) calls, so a DeepAgents supervisor can start,
-poll, update, and cancel background runs. Each async subagent ``graph_id`` gets
-its own server definition (``servers/``) and protocol server process.
+poll, update, and cancel background runs. ``server.py`` is the shared protocol
+framework; each business owns a runnable server definition in ``servers/`` and
+is started as its own process.
 """

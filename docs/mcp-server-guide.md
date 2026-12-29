@@ -21,12 +21,9 @@ from compony_agents.settings import get_settings
 from compony_agents.subagents.resume.mcp.store import PostgresResumeStore
 from compony_agents.subagents.resume.models import ResumeCreate, ResumeUpdate
 
-DEFAULT_DATABASE_URL = "postgresql://admin:123456@localhost:5432/resumes"
-
 
 def _store() -> PostgresResumeStore:
-    config = get_settings().business("resume")
-    return PostgresResumeStore(config.get("database_url", DEFAULT_DATABASE_URL))
+    return PostgresResumeStore(get_settings().resume.database_url)
 
 
 def create_resume(resume: ResumeCreate) -> dict:
@@ -57,11 +54,11 @@ mcp = build_server()
 
 
 if __name__ == "__main__":
-    config = get_settings().business("resume")
+    config = get_settings().resume
     mcp.run(
         transport="streamable-http",
-        host=config.get("mcp_host", "0.0.0.0"),
-        port=int(config.get("mcp_port", "8002")),
+        host=config.mcp_host,
+        port=config.mcp_port,
         stateless_http=True,
     )
 ```
@@ -70,14 +67,14 @@ if __name__ == "__main__":
 - **工具函数保持普通可调用**（不加模块级装饰器绑定），由 `build_server()` 注册——每个实例一套干净的 session manager，测试可以反复构建；
 - 入参/出参是 Pydantic 模型（`ResumeCreate`/`ResumeUpdate`/`ResumeRecord`，`extra="forbid"`），MCP 层是最后校验防线；
 - `store.py` 唯一持有业务库连接（`RESUME_DATABASE_URL`，Compose 注入内部 DSN），建表与索引首次访问自动完成；
-- 服务配置全部走 `resume` 业务命名空间：`RESUME_MCP_HOST`（默认 `0.0.0.0`）、`RESUME_MCP_PORT`（默认 `8002`）、`RESUME_DATABASE_URL`。
+- 服务配置通过 `settings.resume` 读取：`RESUME_MCP_HOST`（默认 `127.0.0.1`，Compose 注入 `0.0.0.0`）、`RESUME_MCP_PORT`（默认 `8002`）、`RESUME_DATABASE_URL`。
 
 工具清单：`create_resume` / `get_resume` / `search_resumes` / `update_resume` / `delete_resume`
 （参数与返回见 [api/resume-mcp.md](./api/resume-mcp.md)）。
 
 ## 2. 独立部署：Compose 服务块
 
-Compose 中的 `resume-mcp` 服务与 `app`、`agent-server` 共用运行时镜像，只是 `command` 不同：
+Compose 中的 `resume-mcp` 服务与 `app`、`resume-agent-server` 共用运行时镜像，只是 `command` 不同：
 
 ```yaml
   resume-mcp:
@@ -145,7 +142,7 @@ class MCPResumeRepository:
 
 连接参数来自 resume 业务配置：
 
-- URL：`settings.business("resume").get("mcp_url", "http://localhost:4000/resume_mcp/mcp")`，即 `RESUME_MCP_URL`；
+- URL：`settings.resume.mcp_url`，对应 `RESUME_MCP_URL`（默认 `http://localhost:4000/resume_mcp/mcp`）；
 - 鉴权头：`x-litellm-api-key: Bearer <LITELLM_MASTER_KEY>`；
 - Compose 网络内 URL 为 `http://litellm:4000/resume_mcp/mcp`，由 LiteLLM 转发到 `resume-mcp:8002/mcp`。
 

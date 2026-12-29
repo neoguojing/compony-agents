@@ -88,12 +88,19 @@ def render_operation(method: str, path: str, op: dict[str, Any], out: list[str])
                 f"| `{param['name']}` | {param['in']} | "
                 f"{type_label(param.get('schema', {}))} | {req} |"
             )
-    body_schema = (
-        op.get("requestBody", {}).get("content", {}).get("application/json", {}).get("schema", {})
-    )
-    if body_schema:
+    request_body = op.get("requestBody", {})
+    content = request_body.get("content", {})
+    required_suffix = "（必填）" if request_body.get("required") else "（可选）"
+    for media in (
+        "application/json",
+        "multipart/form-data",
+        "application/x-www-form-urlencoded",
+    ):
+        body_schema = content.get(media, {}).get("schema", {})
+        if not body_schema:
+            continue
         out.append("")
-        out.append(f"请求体:`{type_label(body_schema)}`")
+        out.append(f"请求体 `{media}`{required_suffix}:`{type_label(body_schema)}`")
         if "$ref" in body_schema:
             out.append("")
             out.append(f"(字段定义见 Data Models 中的 [{ref_name(body_schema['$ref'])}])")

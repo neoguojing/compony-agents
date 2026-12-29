@@ -239,3 +239,30 @@ def test_assemble_supervisor_validates_business_contracts() -> None:
     factory = registry.BusinessRegistry((BrokenBusiness,))
     with pytest.raises(ValueError, match="duplicate subagent names"):
         factory.assemble_supervisor(Settings(_env_file=None), object())  # type: ignore[arg-type]
+
+
+def test_registry_resolves_webhook_for_declared_subagents(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("RESUME_WEBHOOK_URL", raising=False)
+    factory = registry.BUSINESS_REGISTRY
+    resume = ResumeBusiness()
+
+    settings = Settings(
+        _env_file=None,
+        agent_protocol_url="",
+        agent_webhook_url="http://api:8000/api/webhooks/agent-run",
+    )
+    specs = factory.aggregate_async_subagents([resume], settings)
+    assert specs[0]["webhook"] == "http://api:8000/api/webhooks/agent-run"
+
+    monkeypatch.setenv("RESUME_WEBHOOK_URL", "http://resume-hook/cb")
+    overridden = factory.aggregate_async_subagents(
+        [resume],
+        Settings(
+            _env_file=None,
+            agent_protocol_url="",
+            agent_webhook_url="http://api:8000/api/webhooks/agent-run",
+        ),
+    )
+    assert overridden[0]["webhook"] == "http://resume-hook/cb"

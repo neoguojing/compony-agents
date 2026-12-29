@@ -1,4 +1,4 @@
-"""Smoke-test one self-hosted Agent Protocol server (one graph_id per process).
+"""Smoke-test one business-owned Agent Protocol server process.
 
 Executes GET /ok -> POST /threads -> POST /threads/{id}/runs -> polls the run to
 a terminal state -> prints the assistant result from GET /threads/{id}.

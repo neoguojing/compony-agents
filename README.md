@@ -4,7 +4,7 @@
 
 ```text
 AG-UI Client → FastAPI(app) → Supervisor (deepagents create_deep_agent)
-   ├── 异步: resume AsyncSubAgent → agent-server（Agent Protocol，每 graph_id 一实例）
+   ├── 异步: resume AsyncSubAgent → resume-agent-server（Agent Protocol，每业务独立进程）
    │        └─ PDF workflow → resume MCP（网关）→ DB: resumes
    └── checkpoint / Store → DB: agent_platform
 
@@ -29,7 +29,7 @@ docker compose up --build -d
 ```bash
 curl -fsS http://localhost:8000/healthz
 curl -fsS http://localhost:8000/agents   # 业务、同步 subagents、skills、async_subagents
-curl -fsS http://localhost:2024/ok       # resume.pdf_parse 的 Agent Protocol server
+curl -fsS http://localhost:2024/ok       # resume-agent-server（resume.pdf_parse 协议服务器）
 ```
 
 `/healthz` 只检查服务状态，不会触发模型调用。全栈服务、端到端简历流程、AG-UI 调用和测试方式见[开发指南](./docs/develop.md)。
@@ -53,19 +53,20 @@ src/compony_agents/
 │   ├── business.py   # Business 基类（原生 subagent 声明白）
 │   ├── registry.py   # BusinessRegistry 工厂（实例化/筛选/校验/聚合 + 协议传输解析）
 │   └── resume/       # business.py（同步/异步 Business 示例）、mcp/、pdf_parser/…
-├── protocol_server/  # Agent Protocol server（每个 async subagent graph_id 一个独立实例）
+├── protocol_server/  # Agent Protocol 公共框架 + 每业务独立 server 进程（servers/）
 ├── persistence.py    # 共享 PostgreSQL 资源（checkpointer/store/池）
-├── settings.py       # 平台配置（业务专属值走 <BIZ>_<KEY> 命名空间）
+├── settings.py       # 分类显式的类型化配置（带默认值/注释，见 docs/configuration.md）
 ├── api.py            # FastAPI endpoints
 └── agui.py           # AG-UI 接入
 ```
 
 ## 文档入口
 
-- [开发指南](./docs/develop.md)：环境变量、本地/Compose 启动、AG-UI smoke test、测试和 CI。
+- [开发指南](./docs/develop.md)：本地/Compose 启动、AG-UI smoke test、测试和 CI。
+- [配置说明](./docs/configuration.md)：配置读取方式、分类环境变量表、默认值与修改示例。
 - [系统架构](./docs/architecture.md)：运行时装配、业务目录规范、数据流、MCP 网关、协议服务器和持久化。
 - [新增业务 Subagent](./docs/add-business.md)：以 resume 为例的目录、代码、配置和注册步骤。
 - [Subagent 注册流程](./docs/subagent-registration.md)：Business 子类声明面 → 注册表 → Supervisor 装配（代码走读）。
 - [Resume 协议服务器](./docs/protocol-server-guide.md)：resume.pdf_parse 的 Agent Protocol 实例部署与测试脚本。
 - [Resume MCP 服务](./docs/mcp-server-guide.md)：resume-mcp 独立部署、LiteLLM 接线与 CRUD 测试脚本。
-- [接口文档](./docs/api/README.md)：按服务（app / agent-server / 业务 MCP / litellm / postgres）整理的端点与工具契约；FastAPI 部分由 `make api-docs` 自动生成。
+- [接口文档](./docs/api/README.md)：按服务（app / 每业务协议服务器 / 业务 MCP / litellm / postgres）整理的端点与工具契约；FastAPI 部分由 `make api-docs` 自动生成。
